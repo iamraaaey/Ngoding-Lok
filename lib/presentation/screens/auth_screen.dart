@@ -1,17 +1,25 @@
 import 'package:flutter/material.dart';
 import '../../core/session/google_auth_service.dart';
 import '../theme/doodle.dart';
+import '../widgets/labeled_text_field.dart';
 
 /// "Join the Quest" auth card. The Google button performs a real OAuth
 /// sign-in via [GoogleAuthService]; when that is cancelled or unavailable
 /// (unsupported platform, unconfigured origin), the email/password path
 /// still signs the student in under the simulated session, matching the
-/// prototype's fake-SSO behavior.
+/// prototype's fake-SSO behavior. "Create an account" leads to the
+/// dedicated [SignUpScreen] route.
 class AuthScreen extends StatefulWidget {
   final void Function(String email, {String? name, String? photoUrl}) onLogin;
   final VoidCallback onBack;
+  final VoidCallback onCreateAccount;
 
-  const AuthScreen({super.key, required this.onLogin, required this.onBack});
+  const AuthScreen({
+    super.key,
+    required this.onLogin,
+    required this.onBack,
+    required this.onCreateAccount,
+  });
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
@@ -106,7 +114,8 @@ class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateM
                                 DoodleButton(
                                   label: _googleBusy ? 'Connecting…' : 'Continue with Google',
                                   color: Colors.white,
-                                  icon: Icons.g_mobiledata_rounded,
+                                  icon: _googleBusy ? null : Icons.g_mobiledata_rounded,
+                                  isLoading: _googleBusy,
                                   onPressed: _signInWithGoogle,
                                   dense: dense,
                                 ),
@@ -129,9 +138,9 @@ class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateM
                                   ],
                                 ),
                                 const SizedBox(height: 20),
-                                _LabeledField(label: 'Email Address', controller: _emailController, hint: 'coder@unimas.my'),
+                                LabeledTextField(label: 'Email Address', controller: _emailController, hint: 'coder@unimas.my'),
                                 const SizedBox(height: 16),
-                                _LabeledField(label: 'Password', controller: _passwordController, hint: '••••••••', obscure: true),
+                                LabeledTextField(label: 'Password', controller: _passwordController, hint: '••••••••', obscure: true),
                                 const SizedBox(height: 24),
                                 DoodleButton(
                                   label: "Let's Go!",
@@ -142,7 +151,8 @@ class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateM
                                 ),
                                 const SizedBox(height: 20),
                                 GestureDetector(
-                                  onTap: _submit,
+                                  key: const Key('create-account-link'),
+                                  onTap: widget.onCreateAccount,
                                   child: RichText(
                                     textAlign: TextAlign.center,
                                     text: TextSpan(
@@ -192,40 +202,3 @@ class _AuthScreenState extends State<AuthScreen> with SingleTickerProviderStateM
   }
 }
 
-class _LabeledField extends StatelessWidget {
-  final String label;
-  final TextEditingController controller;
-  final String hint;
-  final bool obscure;
-
-  const _LabeledField({required this.label, required this.controller, required this.hint, this.obscure = false});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w800, fontSize: 13)),
-        const SizedBox(height: 8),
-        Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.black, width: 2),
-          ),
-          child: TextField(
-            controller: controller,
-            obscureText: obscure,
-            style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w700),
-            decoration: InputDecoration(
-              hintText: hint,
-              hintStyle: const TextStyle(color: Colors.black38, fontWeight: FontWeight.w600),
-              border: InputBorder.none,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
