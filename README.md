@@ -15,8 +15,8 @@
   <a href="https://firebase.google.com/docs/auth">
     <img src="https://img.shields.io/badge/Auth-Firebase-FFCA28?logo=firebase&amp;logoColor=black" alt="Firebase Authentication">
   </a>
-  <a href="https://www.anthropic.com">
-    <img src="https://img.shields.io/badge/Hints-Claude%20Haiku-D97757" alt="Claude Haiku hints">
+  <a href="https://ai.google.dev">
+    <img src="https://img.shields.io/badge/Hints-Gemini%202.5%20Flash-4285F4?logo=googlegemini&amp;logoColor=white" alt="Gemini 2.5 Flash hints">
   </a>
   <a href="#build-week-codex-and-gpt-56-collaboration">
     <img src="https://img.shields.io/badge/Built%20with-Codex%20%2B%20GPT--5.6-111827?logo=openai&amp;logoColor=white" alt="Built with Codex and GPT-5.6">
@@ -51,9 +51,9 @@
 
 <table>
   <tr>
-    <td align="center"><strong>21</strong><br><sub>playable missions</sub></td>
-    <td align="center"><strong>4</strong><br><sub>learning tracks</sub></td>
-    <td align="center"><strong>4</strong><br><sub>interactive engines</sub></td>
+    <td align="center"><strong>22</strong><br><sub>playable missions</sub></td>
+    <td align="center"><strong>5</strong><br><sub>learning tracks</sub></td>
+    <td align="center"><strong>5</strong><br><sub>interactive engines</sub></td>
     <td align="center"><strong>3</strong><br><sub>supported targets</sub></td>
   </tr>
 </table>
@@ -62,7 +62,7 @@
 
 Ngoding Lok is a Flutter Final Year Project that turns beginner-friendly coding exercises into a progression-driven learning experience. It combines a responsive terminal-noir interface with editable code, visual or textual feedback, XP-based progression, achievements, and optional Socratic hints.
 
-The app currently targets **web, Android, and Windows**. Its learning paths are grouped into Python, SQL, Java, and cybersecurity tracks on the League Map.
+The app currently targets **web, Android, and Windows**. Its learning paths are grouped into Python, SQL, Java, cybersecurity, and Arduino tracks on the League Map.
 
 ## AI-assisted build highlight
 
@@ -73,7 +73,7 @@ This submission explicitly used **Codex** and **GPT-5.6** as a build partner for
 | Area | What is available now |
 | --- | --- |
 | **Learn by doing** | An editable code editor, live console feedback, timers, and deterministic puzzle engines for grid movement, SQL, and ordered rocket commands. |
-| **Expanded curriculum** | 21 launchable missions across Python, SQL, Java, and cybersecurity tracks. |
+| **Expanded curriculum** | 22 launchable missions across Python, SQL, Java, cybersecurity, and Arduino tracks. |
 | **Safe security practice** | Five self-contained labs with scripted terminal, browser, and decision environments—no system commands, sockets, or real targets are used. |
 | **Progression** | XP, best-score stars, daily streak display, leagues from Wood to Platinum, achievements, and Streak Freeze purchases. |
 | **Player spaces** | Home hub, League Map, Code Golf boards, profile/achievement view, Friends and referral pages, certificates, settings, landing, sign-up, and password-recovery screens. |
@@ -89,6 +89,7 @@ This submission explicitly used **Codex** and **GPT-5.6** as a build partner for
 | **SQL Track** | 5 | Query mock datasets with filtering, ordering, and aggregation challenges. |
 | **Java Track** | 2 | Work through Java-labelled grid and stateful-launch learning patterns. |
 | **Cybersecurity Track** | 5 | Explore closed, fictional labs covering service discovery, input handling, evidence-based choices, SOC response, and red/blue remediation. |
+| **Arduino Lab** | 1 | Experiment with an embedded ESP32 sketch and serial monitor in an interactive Wokwi simulation. |
 
 Every listed mission is launchable in the current testing-oriented map. Finishing a mission records XP and the best efficiency score locally; cybersecurity rooms also retain their own progress and badges.
 
@@ -121,13 +122,13 @@ The current flow starts with a terminal-style splash and landing page, then move
 
 ## Socratic hints
 
-The three core code-game engines can request a contextual hint after a live rewarded-ad flow. Android and iOS use the native AdMob rewarded overlay; web uses the AdSense H5 Games Ad Placement API. If live ads are not configured or there is no fill, the request ends with an availability message and never renders a fake sponsor card. After the reward, the client sends the level objective and the learner’s current code to a Firebase HTTPS Function. The function asks Claude Haiku for one short, non-solution-revealing prompt and validates the structured response.
+All five learning module engines (`logicGrid`, `sqlTerminal`, `rocketFlight`, `cybersecurityRoom`, and `arduinoSimulator`) can request a contextual hint after a rewarded-ad flow. Android and iOS use the native AdMob rewarded overlay; web uses the AdSense H5 Games Ad Placement API. If live ads are not configured or there is no fill, the request ends with an availability message (or auto-grants in configured local debug mode) without rendering a fake sponsor card. After the reward, the client sends the level objective and the learner’s current work to a Firebase HTTPS Function. The function asks Google **Gemini 2.5 Flash** (`@google/genai`) for one short, non-solution-revealing prompt and validates the structured JSON schema response.
 
 ```mermaid
 flowchart LR
-    A[Current code and objective] --> B[Flutter HintService]
+    A[Current work and objective] --> B[Flutter HintService]
     B --> C[Firebase Function]
-    C --> D[Claude Haiku]
+    C --> D[Gemini 2.5 Flash]
     D --> C
     C --> E[Hint banner]
     B -->|timeout, error, or malformed response| F[Static level hint]
@@ -154,9 +155,9 @@ The project keeps domain logic separate from UI orchestration:
 | --- | --- |
 | Client | Flutter and Dart (`^3.10.4`) |
 | Platforms | Web, Android, Windows |
-| Authentication | Firebase Core, Firebase Authentication, Google Sign-In, GitHub OAuth provider |
+| Authentication & Database | Firebase Core, Firebase Authentication (Google, GitHub, Email/Password, SMS MFA), Cloud Firestore |
 | Local persistence | `shared_preferences` |
-| Hint service | Firebase Cloud Functions v2, TypeScript, Anthropic SDK, Zod |
+| Hint service | Firebase Cloud Functions v2, TypeScript, Google GenAI SDK (`@google/genai`, Gemini 2.5 Flash) |
 | Networking | `http` |
 | Credential export | `pdf`, `printing` |
 | Quality checks | `flutter_test`, `flutter_lints`, GitHub Actions |
@@ -196,6 +197,8 @@ NgeCode-Juh/
 
 - **[DOCUMENTATION.md](DOCUMENTATION.md)** — Complete feature, architecture, and system reference
 - **[SETUP_AND_DEPLOYMENT.md](SETUP_AND_DEPLOYMENT.md)** — Setup, deployment, Firebase, ads, and configuration
+- **[doc/AI_DEVELOPMENT_LOG.md](doc/AI_DEVELOPMENT_LOG.md)** — FYP AI usage & development log (Gemini runtime + AI-assisted commits + branch map)
+- **[doc/FYP_DOCUMENTATION_UPDATE_GUIDE.md](doc/FYP_DOCUMENTATION_UPDATE_GUIDE.md)** — Checklist of FYP thesis/report updates and codebase cleanups
 - **[CONSOLIDATION_SUMMARY.md](CONSOLIDATION_SUMMARY.md)** — What was merged (reference only)
 
 ---
@@ -239,13 +242,13 @@ The CI workflow runs these same Flutter checks for pushes and pull requests, the
 flutter build web --release --no-wasm-dry-run --no-pub
 ```
 
-The released web client is hosted at [ngoding-lok.web.app](https://ngoding-lok.web.app). Firebase Hosting and Firestore rules are deployed separately from the Flutter build; see [`DEPLOY.md`](DEPLOY.md) for the deployment checklist.
+The released web client is hosted at [ngoding-lok.web.app](https://ngoding-lok.web.app). Firebase Hosting and Firestore rules are deployed separately from the Flutter build; see [`SETUP_AND_DEPLOYMENT.md`](SETUP_AND_DEPLOYMENT.md) and [`DEPLOYMENT_CHECKLIST.md`](DEPLOYMENT_CHECKLIST.md) for the deployment checklist.
 
 ## Rewarded ad setup
 
 Rewarded hints are configured for real ad providers only:
 
-- **Web:** `web/index.html` contains the AdSense publisher ID and Ad Placement API bootstrap. A public, approved AdSense H5 Games domain and account approval are required before `adBreak()` can return a live rewarded placement. See [`DEPLOY.md`](DEPLOY.md) for the Firebase Hosting deployment loop.
+- **Web:** `web/index.html` contains the AdSense publisher ID and Ad Placement API bootstrap. A public, approved AdSense H5 Games domain and account approval are required before `adBreak()` can return a live rewarded placement. See [`SETUP_AND_DEPLOYMENT.md`](SETUP_AND_DEPLOYMENT.md) for the Firebase Hosting deployment loop.
 - **Android/iOS:** development builds use Google’s official rewarded test units. Production builds must use the real AdMob application ID in [`AndroidManifest.xml`](android/app/src/main/AndroidManifest.xml) and the rewarded unit IDs supplied through build-time defines:
 
   ```powershell
@@ -346,9 +349,9 @@ password change, SMS phone linking, and SMS MFA enrollment flows.
 
 ## Socratic Hint Backend
 
-Deploy this function to enable live Claude-powered hints after the rewarded-ad
-gate. It requires Node.js 20, the Firebase CLI, a Firebase project, and an
-Anthropic API key.
+Deploy this function to enable live Gemini-powered hints after the rewarded-ad
+gate. It requires Node.js 20, the Firebase CLI, a Firebase project, and a
+Gemini API key.
 
 ```bash
 cd functions
@@ -356,7 +359,7 @@ npm install
 
 firebase login
 firebase use --add
-firebase functions:secrets:set ANTHROPIC_API_KEY
+firebase functions:secrets:set GEMINI_API_KEY
 npm run deploy
 ```
 
@@ -368,7 +371,7 @@ time. See [functions/README.md](functions/README.md) for the local emulator
 command and request/response contract.
 
 The function verifies the signed-in Firebase user's ID token before calling
-Claude. Add production rate limiting and monitoring appropriate for your
+`gemini-2.5-flash`. Add production rate limiting and monitoring appropriate for your
 deployment before opening the feature to a large audience.
 
 ## Current prototype boundaries
@@ -376,10 +379,10 @@ deployment before opening the feature to a large audience.
 | Capability | Current behavior |
 | --- | --- |
 | Email account management | Firebase handles email sign-in/sign-up, verification, password reset, verified email change, and password change when the required providers are enabled. |
-| Progress sync | XP, completions, scores, badges, freezes, and cyber-room progress are saved only in device-local `SharedPreferences`; there is no cross-device cloud sync. |
-| Leaderboards and Code Golf | Deterministic mock data plus the local player; no live multiplayer service. |
-| XP sync and ads | XP remains device-local; rewarded hints use native AdMob on mobile and AdSense H5 Games on web when configured, with no fake ad fallback. |
-| AI hints | Optional Cloud Function with a static per-level fallback when unavailable. |
+| Progress sync | Signed-in accounts sync XP, completions, scores, achievements, friends, referrals, and certificates via Cloud Firestore (`UserRepository`), with device-local `SharedPreferences` caching. |
+| Leaderboards and Code Golf | Firestore-backed `codeGolfEntries` stream plus deterministic seeded/mock fallback entries when offline or unconfigured. |
+| XP sync and ads | Rewarded hints use native AdMob on mobile and AdSense H5 Games on web when configured (with debug test-mode bypass flags for local development). |
+| AI hints | Optional Cloud Function (`gemini-2.5-flash`) with a static per-level fallback when unavailable. |
 | Cybersecurity labs | Closed, fictional simulations for learning; no live systems are accessed. |
 
 ## Testing

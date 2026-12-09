@@ -21,8 +21,9 @@
 | **SQL Track** | 5 | Query mock datasets with filtering, ordering, and aggregation challenges. |
 | **Java Track** | 2 | Work through Java-labelled grid and stateful-launch learning patterns. |
 | **Cybersecurity Track** | 5 | Explore closed, fictional labs covering service discovery, input handling, evidence-based choices, SOC response, and red/blue remediation. |
+| **Arduino Lab** | 1 | Experiment with an embedded ESP32 sketch and serial monitor in an interactive Wokwi simulation. |
 
-**21 playable missions** across 4 learning tracks with 4 interactive puzzle engines and 3 supported targets (web, Android, Windows).
+**22 playable missions** across 5 learning tracks with 5 interactive puzzle/lab engines and 3 supported targets (web, Android, Windows).
 
 ### How a Mission Works
 
@@ -82,9 +83,9 @@ flowchart LR
 | --- | --- |
 | Client | Flutter and Dart (`^3.10.4`) |
 | Platforms | Web, Android, Windows |
-| Authentication | Firebase Core, Firebase Authentication, Google Sign-In, GitHub OAuth provider |
+| Authentication & Database | Firebase Core, Firebase Authentication (Google, GitHub, Email/Password, SMS MFA), Cloud Firestore |
 | Local persistence | `shared_preferences` |
-| Hint service | Firebase Cloud Functions v2, TypeScript, Anthropic SDK, Zod |
+| Hint service | Firebase Cloud Functions v2, TypeScript, Google GenAI SDK (`@google/genai`, Gemini 2.5 Flash) |
 | Networking | `http` |
 | Credential export | `pdf`, `printing` |
 | Quality checks | `flutter_test`, `flutter_lints`, GitHub Actions |

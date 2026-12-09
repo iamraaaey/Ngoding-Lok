@@ -1,8 +1,10 @@
-# NgeCode Juh! Functions — Socratic Hint Engine
+# Ngoding Lok Functions — Socratic Hint Engine
 
 A single Firebase Cloud Function, `generateSocraticHint`, that wraps the
-Claude API to generate an indirect, non-answer-revealing hint from a
-student's in-progress code and a level's objective.
+Google Gemini (`gemini-2.5-flash` via `@google/genai`) API to generate an
+indirect, non-answer-revealing hint from a student's in-progress work and a
+level's objective across all five module types (`logic_grid`, `sql_terminal`,
+`rocket_flight`, `cybersecurity_room`, and `arduino_simulator`).
 
 ## One-time setup
 
@@ -18,10 +20,10 @@ firebase login
 firebase use --add   # pick or create a Firebase project; this writes .firebaserc
 ```
 
-## Configure the Anthropic API key (never commit it)
+## Configure the Gemini API key (never commit it)
 
 ```bash
-firebase functions:secrets:set ANTHROPIC_API_KEY
+firebase functions:secrets:set GEMINI_API_KEY
 # paste your key when prompted
 ```
 

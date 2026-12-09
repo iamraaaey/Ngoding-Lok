@@ -155,7 +155,7 @@ AdMob rewarded videos are native full-screen SDK overlays, while AdSense control
 
 ## Socratic Hint Backend
 
-Deploy this function to enable live GPT-powered hints after the rewarded-ad gate. It requires Node.js 20, the Firebase CLI, a Firebase project, and an LLM API key.
+Deploy this function to enable live Gemini-powered hints after the rewarded-ad gate. It requires Node.js 20, the Firebase CLI, a Firebase project, and a Gemini API key.
 
 ### Deployment Steps
 
@@ -165,7 +165,7 @@ npm install
 
 firebase login
 firebase use --add
-firebase functions:secrets:set LLM_API_KEY
+firebase functions:secrets:set GEMINI_API_KEY
 npm run deploy
 ```
 
@@ -183,7 +183,7 @@ See `functions/README.md` for the local emulator command and request/response co
 
 ### Security Notes
 
-The function verifies the signed-in Firebase user's ID token before calling the configured GPT/OpenAI-compatible model. Add production rate limiting and monitoring appropriate for your deployment before opening the feature to a large audience.
+The function verifies the signed-in Firebase user's ID token before calling `gemini-2.5-flash` via `@google/genai`. Add production rate limiting and monitoring appropriate for your deployment before opening the feature to a large audience.
 
 ---
 
