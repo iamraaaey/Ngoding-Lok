@@ -24,3 +24,5 @@ final ThemeData appLightTheme = ThemeData.light().copyWith(
     secondary: LandingTokens.signal,
   ),
 );
+
+/// The "terminal noir" language of the landing page, with near-black surfaces

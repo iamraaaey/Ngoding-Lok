@@ -59,6 +59,7 @@ dependencies:
 
   # Typed browser DOM APIs for the web-only Wokwi iframe.
   web: ^1.1.1
+  google_fonts: ^9.0.0
 
 dev_dependencies:
   flutter_test:
