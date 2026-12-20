@@ -123,7 +123,8 @@ firebase deploy --only hosting,firestore:rules
 ```
 
 Publish the app and the security rules together. They check each other: an older app
-writes data that newer rules refuse.
+writes data that newer rules refuse. That is also why `firebase.json` makes browsers
+check for a new version on every visit.
 
 The function is separate:
 
