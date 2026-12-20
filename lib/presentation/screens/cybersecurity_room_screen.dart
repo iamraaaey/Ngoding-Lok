@@ -1,40 +1,31 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
-import '../../core/curriculum/curriculum_module.dart';
 import '../../core/curriculum/module_config.dart';
 import '../../core/cybersecurity/cyber_room.dart';
-import '../../core/session/hint_service.dart';
+import '../../core/session/level_session.dart';
 import '../theme/landing_tokens.dart';
 import '../widgets/cyber_training_components.dart';
 import '../widgets/fake_terminal.dart';
 import '../widgets/hint_banner.dart';
+import '../widgets/hint_button.dart';
 import '../widgets/landing/landing_button.dart';
 
 /// The shell for all five Cybersecurity Track rooms. It owns only shared room
 /// state; each environment is a reusable, config-driven training component.
 class CybersecurityRoomScreen extends StatefulWidget {
-  final CurriculumModule module;
-  final Future<void> Function({
-    required int linesUsed,
-    required int executionMs,
-    String? sourceCode,
-  })
-  onWin;
+  final LevelSession session;
+  final WinCallback onWin;
   final VoidCallback onBack;
-  final void Function({
-    required VoidCallback onGranted,
-    VoidCallback? onCancelled,
-  })
-  onRequestHintAd;
   final CyberRoomProgress? savedProgress;
   final ValueChanged<CyberRoomProgress> onProgressChanged;
   final ValueChanged<String> onBadgeAwarded;
   const CybersecurityRoomScreen({
     super.key,
-    required this.module,
+    required this.session,
     required this.onWin,
     required this.onBack,
-    required this.onRequestHintAd,
     this.savedProgress,
     required this.onProgressChanged,
     required this.onBadgeAwarded,
@@ -45,22 +36,15 @@ class CybersecurityRoomScreen extends StatefulWidget {
 }
 
 class _CybersecurityRoomScreenState extends State<CybersecurityRoomScreen> {
-  late final DateTime _started = DateTime.now();
   late final Future<CyberRoom> _room;
   final List<TextEditingController> _answers = [];
   final Set<int> _done = {}, _wrong = {}, _hint1 = {}, _hint2 = {};
-  final HintService _hintService = HintService();
-  bool _intro = true, _learn = false, _finishing = false;
-  bool _hasAiHint = false, _isFetchingAiHint = false;
-  String? _aiHintMessage;
+  bool _intro = true, _learn = false, _finishing = false, _claimed = false;
   int _actionHints = 0;
 
   @override
   void initState() {
     super.initState();
-    _room = CyberRoomLoader.load(
-      (widget.module.config as CyberSecurityConfig).roomAsset,
-    );
     final saved = widget.savedProgress;
     if (saved != null) {
       _done.addAll(saved.completedTasks);
@@ -68,11 +52,27 @@ class _CybersecurityRoomScreenState extends State<CybersecurityRoomScreen> {
       _hint2.addAll(saved.hintTwoTasks);
       _actionHints = saved.actionHintsUsed;
     }
+    _room =
+        CyberRoomLoader.load(
+          (widget.session.module.config as CyberSecurityConfig).roomAsset,
+        ).then((room) {
+          // Solved on an earlier visit that ended before the badge was claimed.
+          if (_done.length >= _stepsIn(room)) {
+            _intro = false;
+            _finishing = true;
+            _learn = true;
+            widget.session.markSolved();
+          }
+          return room;
+        });
   }
+
+  /// A room without typed tasks is solved in one step, by its panel.
+  static int _stepsIn(CyberRoom room) => math.max(1, room.tasks.length);
 
   int get _elapsed =>
       (widget.savedProgress?.elapsedSeconds ?? 0) +
-      DateTime.now().difference(_started).inSeconds;
+      widget.session.elapsedMs ~/ 1000;
   void _save() => widget.onProgressChanged(
     CyberRoomProgress(
       completedTasks: _done.toList(),
@@ -90,21 +90,21 @@ class _CybersecurityRoomScreenState extends State<CybersecurityRoomScreen> {
     super.dispose();
   }
 
-  Future<void> _finish(CyberRoom room) async {
+  void _finish(CyberRoom room) {
     if (_finishing) return;
+    widget.session.markSolved();
     setState(() {
       _finishing = true;
       _learn = true;
-      _done.addAll(
-        List.generate(room.tasks.isEmpty ? 1 : room.tasks.length, (i) => i),
-      );
+      _done.addAll(List.generate(_stepsIn(room), (i) => i));
     });
     _save();
     widget.onBadgeAwarded(room.badge);
   }
 
   Future<void> _leaveAfterLearn(CyberRoom room) async {
-    if (!mounted) return;
+    if (_claimed) return;
+    _claimed = true;
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -123,7 +123,8 @@ class _CybersecurityRoomScreenState extends State<CybersecurityRoomScreen> {
           ),
         ),
         content: Text(
-          'You earned ${room.points} XP and the ${room.badge} badge.',
+          'The ${room.badge} badge is yours, with up to ${room.points} XP '
+          'depending on your time.',
           style: const TextStyle(color: Color(0xFFB9B8B0)),
         ),
         actions: [
@@ -146,6 +147,7 @@ class _CybersecurityRoomScreenState extends State<CybersecurityRoomScreen> {
   void _submit(CyberRoom room, int i) {
     if (_finishing || _done.contains(i)) return;
     if (!room.tasks[i].accepts(_answers[i].text)) {
+      widget.session.recordFailedRun();
       setState(() => _wrong.add(i));
       return;
     }
@@ -157,51 +159,22 @@ class _CybersecurityRoomScreenState extends State<CybersecurityRoomScreen> {
     if (_done.length == room.tasks.length) _finish(room);
   }
 
-  void _actionHint(int count) {
-    if (!mounted) return;
-    setState(() => _actionHints = count);
+  void _actionHint(int _) {
+    widget.session.recordLessonHints();
+    setState(() => _actionHints++);
     _save();
   }
 
-  void _onGetAiHint(CyberRoom room) {
-    if (_hasAiHint || _isFetchingAiHint) return;
-    widget.onRequestHintAd(
-      onGranted: () {
-        if (!mounted) return;
-        setState(() {
-          _hasAiHint = true;
-          _isFetchingAiHint = true;
-        });
-        _loadAiHint(room);
-      },
-    );
-  }
-
-  Future<void> _loadAiHint(CyberRoom room) async {
-    final currentWork = [
-      for (var i = 0; i < room.tasks.length; i++)
-        'Task ${i + 1}: ${room.tasks[i].prompt}\n'
-            'Student answer: ${i < _answers.length && _answers[i].text.trim().isNotEmpty ? _answers[i].text.trim() : '(not answered)'}',
-      if (room.tasks.isEmpty) 'The student has not entered an answer yet.',
-    ].join('\n\n');
-    final result = await _hintService.fetchSocraticHint(
-      moduleType: 'cybersecurity_room',
-      moduleId: widget.module.id,
-      moduleTitle: widget.module.title,
-      levelObjective:
-          '${widget.module.description}\nScenario: ${room.scenario}',
-      moduleContext:
-          'Safe simulation topic: ${room.topicTitle}\n'
-          'Environment: ${room.environment}\n'
-          'Only provide defensive, high-level guidance for this fictional room.',
-      currentCode: currentWork,
-    );
-    if (!mounted) return;
-    setState(() {
-      _aiHintMessage = result?.hintMessage;
-      _isFetchingAiHint = false;
-    });
-  }
+  /// What the tutor gets to see.
+  String _currentWork(CyberRoom room) => [
+    for (var i = 0; i < room.tasks.length; i++)
+      'Task ${i + 1}: ${room.tasks[i].prompt}\n'
+          'Student answer: ${switch (_answers[i].text.trim()) {
+            '' => '(not answered)',
+            final answer => answer,
+          }}',
+    if (room.tasks.isEmpty) 'The student has not solved this room yet.',
+  ].join('\n\n');
 
   @override
   Widget build(BuildContext context) => FutureBuilder<CyberRoom>(
@@ -276,15 +249,13 @@ class _CybersecurityRoomScreenState extends State<CybersecurityRoomScreen> {
                 room: room,
                 progress: progress,
                 onBack: widget.onBack,
-                hasHint: _hasAiHint,
-                isFetchingHint: _isFetchingAiHint,
-                onGetHint: () => _onGetAiHint(room),
-              ),
-              if (_hasAiHint)
-                HintBanner(
-                  hint: _aiHintMessage ?? widget.module.hint,
-                  isLoading: _isFetchingAiHint,
+                hintButton: HintButton(
+                  session: widget.session,
+                  currentWork: () => _currentWork(room),
+                  iconOnly: MediaQuery.sizeOf(context).width < 700,
                 ),
+              ),
+              HintBanner(session: widget.session),
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, size) {
@@ -297,13 +268,9 @@ class _CybersecurityRoomScreenState extends State<CybersecurityRoomScreen> {
                       hint1: _hint1,
                       hint2: _hint2,
                       onHint: (index, two) {
-                        setState(() {
-                          if (two) {
-                            _hint2.add(index);
-                          } else {
-                            _hint1.add(index);
-                          }
-                        });
+                        if (!(two ? _hint2 : _hint1).add(index)) return;
+                        widget.session.recordLessonHints();
+                        setState(() {});
                         _save();
                       },
                       onSubmit: (i) => _submit(room, i),
@@ -344,36 +311,43 @@ class _CybersecurityRoomScreenState extends State<CybersecurityRoomScreen> {
       data: room.environmentData,
       malware: room.environmentData['domain'] == 'malware',
       onHintUsed: _actionHint,
+      onMistake: widget.session.recordFailedRun,
       onComplete: () => _finish(room),
     ),
     'ladder' => InvestigatePanel(
       data: room.environmentData,
       onHintUsed: _actionHint,
+      onMistake: widget.session.recordFailedRun,
       onComplete: () => _finish(room),
     ),
     'phish' => PhishingEmailPanel(
       data: room.environmentData,
       onHintUsed: _actionHint,
+      onMistake: widget.session.recordFailedRun,
       onComplete: () => _finish(room),
     ),
     'injection' => InjectionBlockPanel(
       data: room.environmentData,
       onHintUsed: _actionHint,
+      onMistake: widget.session.recordFailedRun,
       onComplete: () => _finish(room),
     ),
     'capstone' => PhishingToBreachPanel(
       data: room.environmentData,
       onHintUsed: _actionHint,
+      onMistake: widget.session.recordFailedRun,
       onComplete: () => _finish(room),
     ),
     'malware' => MalwareResponsePanel(
       data: room.environmentData,
       onHintUsed: _actionHint,
+      onMistake: widget.session.recordFailedRun,
       onComplete: () => _finish(room),
     ),
     'mitm' => MitmTrapPanel(
       data: room.environmentData,
       onHintUsed: _actionHint,
+      onMistake: widget.session.recordFailedRun,
       onComplete: () => _finish(room),
     ),
     _ => FakeTerminal(script: room.terminalScript, hints: room.commandHints),
@@ -384,16 +358,12 @@ class _RoomHeader extends StatelessWidget {
   final CyberRoom room;
   final double progress;
   final VoidCallback onBack;
-  final VoidCallback onGetHint;
-  final bool hasHint;
-  final bool isFetchingHint;
+  final Widget hintButton;
   const _RoomHeader({
     required this.room,
     required this.progress,
     required this.onBack,
-    required this.onGetHint,
-    required this.hasHint,
-    required this.isFetchingHint,
+    required this.hintButton,
   });
 
   @override
@@ -460,16 +430,7 @@ class _RoomHeader extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 10),
-              CinematicOutlineButton(
-                onPressed: hasHint || isFetchingHint ? null : onGetHint,
-                icon: Icons.lightbulb_outline,
-                label: isFetchingHint
-                    ? 'Thinking'
-                    : hasHint
-                    ? 'Hint Ready'
-                    : 'Get Hint',
-                compact: true,
-              ),
+              hintButton,
               const SizedBox(width: 10),
               Text(
                 '${(progress * 100).round()}%',

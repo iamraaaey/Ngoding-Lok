@@ -8,7 +8,7 @@ import 'admob_config.dart';
 /// Loads and presents one-shot AdMob rewarded ads for the hint flow.
 ///
 /// Rewarded ads are Android/iOS overlays, so this service intentionally does
-/// nothing on web and desktop. Callers can provide a preview fallback there.
+/// nothing on web and desktop.
 class RewardedAdService {
   RewardedAd? _rewardedAd;
   Future<RewardedAd?>? _loadFuture;
@@ -33,14 +33,17 @@ class RewardedAdService {
   }
 
   /// Shows a loaded ad, or loads one before showing it when the user taps.
-  /// [onRewarded] is called only from AdMob's earned-reward callback.
+  /// [onRewarded] is called only from AdMob's earned-reward callback,
+  /// [onDismissed] when the ad was closed before that, and [onUnavailable]
+  /// when no ad could be shown. Exactly one of the three is called.
   Future<void> showRewardedAd({
     required VoidCallback onRewarded,
+    required VoidCallback onDismissed,
+    required ValueChanged<String> onUnavailable,
     VoidCallback? onLoading,
-    ValueChanged<String>? onUnavailable,
   }) async {
     if (!isSupported) {
-      onUnavailable?.call('Rewarded ads are available on Android and iOS.');
+      onUnavailable('Rewarded ads are available on Android and iOS.');
       return;
     }
 
@@ -48,44 +51,37 @@ class RewardedAdService {
     await initialize();
     final ad = _rewardedAd ?? await _loadRewardedAd();
     if (ad == null) {
-      onUnavailable?.call('No rewarded ad is available right now.');
+      onUnavailable('No rewarded ad is available right now.');
       return;
     }
 
     _rewardedAd = null;
-    var earned = false;
-    var finished = false;
+    var settled = false;
 
-    void finishUnavailable(String message) {
-      if (finished || earned) return;
-      finished = true;
-      onUnavailable?.call(message);
+    void settle(VoidCallback outcome) {
+      if (settled) return;
+      settled = true;
+      outcome();
     }
 
     ad.fullScreenContentCallback = FullScreenContentCallback(
       onAdFailedToShowFullScreenContent: (ad, error) {
         ad.dispose();
-        finishUnavailable('The rewarded ad could not be shown.');
+        settle(() => onUnavailable('The rewarded ad could not be shown.'));
         unawaited(_loadRewardedAd());
       },
       onAdDismissedFullScreenContent: (ad) {
         ad.dispose();
-        finishUnavailable('Watch the full ad to unlock the hint.');
+        settle(onDismissed);
         unawaited(_loadRewardedAd());
       },
     );
 
     try {
-      ad.show(
-        onUserEarnedReward: (ad, reward) {
-          if (earned) return;
-          earned = true;
-          onRewarded();
-        },
-      );
+      ad.show(onUserEarnedReward: (ad, reward) => settle(onRewarded));
     } catch (error) {
       ad.dispose();
-      finishUnavailable('The rewarded ad could not be started.');
+      settle(() => onUnavailable('The rewarded ad could not be started.'));
       unawaited(_loadRewardedAd());
     }
   }

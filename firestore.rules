@@ -1,112 +1,371 @@
 rules_version = '2';
 
+// Who may read and write what in Ngoding Lok. test/rules covers this file.
+//
+// Puzzles are checked inside the app, so these rules cannot know whether a
+// level was really solved. They make sure that progress only changes one step
+// at a time, that every step adds up, and that nobody can touch, or read,
+// somebody else's private data.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() {
+    // BEGIN GENERATED MODULE TABLE
+    // Source: lib/core/curriculum/curriculum.dart. Do not edit by hand, run
+    // dart run tool/generate_module_catalogs.dart
+    function maxScores() {
+      return {
+        'm1': 100,
+        'm3': 400,
+        'm4': 150,
+        'm5': 200,
+        'm7': 350,
+        'm8': 400,
+        'm10': 500,
+        'm11': 550,
+        'm13': 700,
+        'm2': 250,
+        'm6': 300,
+        'm9': 450,
+        'm12': 600,
+        'j2': 250,
+        'j1': 100,
+        'j4': 250,
+        'j3': 400,
+        'j5': 450,
+        'j6': 500,
+        'cyber-warmup': 350,
+        'cyber-default-credentials': 375,
+        'cyber-spot-the-phish': 400,
+        'cyber-save-your-laptop': 500,
+        'cyber-free-wifi-trap': 550,
+        'arduino-wokwi-starter': 200,
+        'arduino-blink-timing': 250,
+        'arduino-integer-overflow': 350
+      };
+    }
+    function modulesByTrack() {
+      return {
+        'python': ['m1', 'm3', 'm4', 'm5', 'm7', 'm8', 'm10', 'm11', 'm13'],
+        'sql': ['m2', 'm6', 'm9', 'm12', 'j2'],
+        'java': ['j1', 'j4', 'j3', 'j5', 'j6'],
+        'cybersecurity': ['cyber-warmup', 'cyber-default-credentials', 'cyber-spot-the-phish', 'cyber-save-your-laptop', 'cyber-free-wifi-trap'],
+        'arduino': ['arduino-wokwi-starter', 'arduino-blink-timing', 'arduino-integer-overflow']
+      };
+    }
+    // END GENERATED MODULE TABLE
+
+    function isSignedIn() {
       return request.auth != null;
     }
 
-    function referralRedemptionFor(inviteeUid) {
-      return getAfter(
-        /databases/$(database)/documents/referralRedemptions/$(inviteeUid)
-      ).data;
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
     }
 
-    function isSafeReferralLinkUpdate(userId) {
-      return referralRedemptionFor(request.auth.uid).inviteeUid == request.auth.uid &&
-          referralRedemptionFor(request.auth.uid).referrerUid == userId &&
-          referralRedemptionFor(request.auth.uid).rewardXp == 50 &&
-          request.resource.data
-              .diff(resource.data)
-              .affectedKeys()
-              .hasOnly(['xp', 'friendIds', 'updatedAt']) &&
-          request.resource.data.friendIds.hasAll(resource.data.friendIds) &&
-          request.resource.data.friendIds.hasAny([request.auth.uid]) &&
-          (
-            request.resource.data.xp == resource.data.xp + 50 ||
-            request.resource.data.xp == resource.data.xp
-          );
+    function userPath(userId) {
+      return /databases/$(database)/documents/users/$(userId);
     }
 
+    function redemptionPath(inviteeUid) {
+      return /databases/$(database)/documents/referralRedemptions/$(inviteeUid);
+    }
+
+    function hasCleared(userId, moduleId) {
+      return moduleId in getAfter(userPath(userId)).data.completedModuleIds;
+    }
+
+    function isText(value, maxLength) {
+      return value is string && value.size() > 0 && value.size() <= maxLength;
+    }
+
+    // ------------------------------------------------------------------ users
+    // Private profile and progress. Others see publicProfiles instead. Fields
+    // read with get() may be missing from accounts of older app versions.
     match /users/{userId} {
-      // The app already stores the complete UserSession in this document and
-      // reads friend profiles from it, so authenticated players can read the
-      // public-facing profile fields used by the social hub.
-      allow read: if signedIn();
+      allow get: if isOwner(userId);
+      allow create: if isOwner(userId) && startsFromZero();
 
-      allow create: if signedIn() && request.auth.uid == userId;
-
-      // Existing progress writes remain available to the account owner. The
-      // second branch permits the atomic referral transaction to update the
-      // inviter's XP and friend list from the invitee's account.
-      allow update: if signedIn() && (
-        request.auth.uid == userId ||
-        isSafeReferralLinkUpdate(userId)
-      );
+      // One statement per kind of change: a write has to be exactly one.
+      allow update: if isOwner(userId) && editsProfile();
+      allow update: if isOwner(userId) && completesModule();
+      allow update: if isOwner(userId) && recordsActivity();
+      allow update: if isOwner(userId) && buysStreakFreeze();
+      allow update: if isOwner(userId) && claimsReferral(userId);
+      allow update: if isSignedIn() && rewardsReferrer(userId);
     }
 
+    function changedFields() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function startsFromZero() {
+      let user = request.resource.data;
+      return user.keys().hasOnly([
+            'email', 'name', 'photoUrl', 'xp', 'completedModuleIds', 'streak',
+            'bestStreak', 'lastActivityDate', 'moduleScores',
+            'modulePerformance', 'moduleActivity', 'streakFreezes',
+            'cyberRoomProgress', 'badges', 'achievementIds', 'referralCode',
+            'referredBy', 'referralRewardClaimed', 'friendIds', 'updatedAt'
+          ]) &&
+          user.xp == 0 &&
+          user.completedModuleIds == [] &&
+          user.moduleScores == {} &&
+          user.modulePerformance == {} &&
+          user.streak == 1 &&
+          user.bestStreak == 1 &&
+          user.lastActivityDate == null &&
+          user.streakFreezes == 0 &&
+          user.friendIds == [] &&
+          user.referredBy == null &&
+          user.referralRewardClaimed == false;
+    }
+
+    // Fields that earn nothing. Badges and achievements are decoration: the
+    // app works them out from the progress fields.
+    function editsProfile() {
+      return changedFields().hasOnly([
+        'email', 'name', 'photoUrl', 'referralCode', 'cyberRoomProgress',
+        'moduleActivity', 'badges', 'achievementIds', 'updatedAt'
+      ]);
+    }
+
+    // Clears or replays one module. XP grows by the improvement over the best
+    // earlier score, and a score cannot pass the module's maximum.
+    function completesModule() {
+      let before = resource.data;
+      let after = request.resource.data;
+      let id = after.lastModuleId;
+      let score = after.moduleScores[id];
+      let oldScores = before.get('moduleScores', {});
+      let oldScore = oldScores.get(id, 0);
+      let cleared = before.get('completedModuleIds', []);
+      return changedFields().hasOnly([
+            'xp', 'completedModuleIds', 'moduleScores', 'modulePerformance',
+            'moduleActivity', 'lastModuleId', 'achievementIds', 'updatedAt'
+          ]) &&
+          after.moduleScores.diff(oldScores).affectedKeys().hasOnly([id]) &&
+          after.modulePerformance.diff(before.get('modulePerformance', {}))
+              .affectedKeys().hasOnly([id]) &&
+          score is int &&
+          score >= 10 &&
+          score <= maxScores()[id] &&
+          score >= oldScore &&
+          after.xp == before.xp + score - oldScore &&
+          after.completedModuleIds ==
+              (id in cleared ? cleared : cleared.concat([id]));
+    }
+
+    // Moves the streak to a new day: up by one after a day in a row, or after
+    // one missed day paid for with a freeze, and back to 1 otherwise.
+    function recordsActivity() {
+      let before = resource.data;
+      let after = request.resource.data;
+      let today = dayOf(after.lastActivityDate);
+      let lastDay = before.get('lastActivityDate', null);
+      let freezesUsed = before.get('streakFreezes', 0) - after.streakFreezes;
+      let bestBefore = before.get('bestStreak', before.streak);
+      return changedFields().hasOnly([
+            'streak', 'bestStreak', 'lastActivityDate', 'streakFreezes',
+            'achievementIds', 'updatedAt'
+          ]) &&
+          // The day is the learner's local one, anywhere from UTC-12 to +14.
+          today > request.time - duration.value(37, 'h') &&
+          today < request.time + duration.value(15, 'h') &&
+          (lastDay == null || today > dayOf(lastDay)) &&
+          after.streakFreezes >= 0 &&
+          ((after.streak == 1 && freezesUsed == 0) ||
+              (after.streak == before.streak + 1 &&
+                  freezesUsed in [0, 1] &&
+                  dayOf(lastDay) ==
+                      today - duration.value(1 + freezesUsed, 'd'))) &&
+          after.bestStreak ==
+              (after.streak > bestBefore ? after.streak : bestBefore);
+    }
+
+    function dayOf(text) {
+      let parts = text.split('-');
+      return timestamp.date(int(parts[0]), int(parts[1]), int(parts[2]));
+    }
+
+    // The price is UserRepository.streakFreezeCost in the app.
+    function buysStreakFreeze() {
+      let before = resource.data;
+      let after = request.resource.data;
+      return changedFields().hasOnly(['xp', 'streakFreezes', 'updatedAt']) &&
+          after.xp == before.xp - 200 &&
+          after.xp >= 0 &&
+          after.streakFreezes == before.get('streakFreezes', 0) + 1;
+    }
+
+    // The invited learner's half of a referral. Works once per account, and
+    // can restore the link later without paying out again.
+    function claimsReferral(userId) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let referrerUid = getAfter(redemptionPath(userId)).data.referrerUid;
+      let claimed = before.get('referralRewardClaimed', false);
+      return changedFields().hasOnly([
+            'xp', 'friendIds', 'referredBy', 'referralRewardClaimed',
+            'updatedAt'
+          ]) &&
+          after.referredBy == referrerUid &&
+          after.referralRewardClaimed == true &&
+          after.friendIds.toSet() ==
+              before.get('friendIds', []).toSet()
+                  .union([referrerUid].toSet()) &&
+          after.xp == before.xp + (claimed ? 0 : 50);
+    }
+
+    // The inviting learner's half, written by the invited one. Only allowed in
+    // the same commit that creates the redemption, so it cannot be repeated.
+    function rewardsReferrer(referrerUid) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let redemption = redemptionPath(request.auth.uid);
+      return !exists(redemption) &&
+          getAfter(redemption).data.referrerUid == referrerUid &&
+          changedFields().hasOnly(['xp', 'friendIds', 'updatedAt']) &&
+          after.xp == before.xp + 50 &&
+          after.friendIds.toSet() ==
+              before.get('friendIds', []).toSet()
+                  .union([request.auth.uid].toSet());
+    }
+
+    // --------------------------------------------------------- publicProfiles
+    // What friends and the leaderboard see. The numbers must match the private
+    // profile. The league is not stored: it follows from the XP.
+    match /publicProfiles/{userId} {
+      allow get: if isSignedIn();
+      allow list: if isSignedIn() && request.query.limit <= 50;
+      allow create, update: if isOwner(userId) && matchesProgress(userId);
+    }
+
+    function matchesProgress(userId) {
+      let shown = request.resource.data;
+      let user = getAfter(userPath(userId)).data;
+      return shown.keys().hasOnly([
+            'displayName', 'photoUrl', 'xp', 'streak', 'completedCount',
+            'updatedAt'
+          ]) &&
+          isText(shown.displayName, 80) &&
+          (shown.photoUrl == null ||
+              (isText(shown.photoUrl, 2000) &&
+                  shown.photoUrl.matches('https://.*'))) &&
+          shown.xp == user.xp &&
+          shown.streak == user.streak &&
+          shown.completedCount == user.completedModuleIds.size();
+    }
+
+    // ---------------------------------------------------------- referral codes
+    // A code follows from its owner's UID, so nobody can take another one.
     match /referralCodes/{code} {
-      allow read: if signedIn();
-      allow create, update: if signedIn() &&
-          request.resource.data.ownerUid == request.auth.uid &&
-          get(/databases/$(database)/documents/users/$(request.auth.uid))
-              .data.referralCode == code;
+      allow get: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+          code == 'NG' + request.auth.uid[0:8].upper() &&
+          request.resource.data.keys().hasOnly(['ownerUid', 'updatedAt']) &&
+          request.resource.data.ownerUid == request.auth.uid;
     }
 
     match /referralRedemptions/{inviteeUid} {
-      allow read: if signedIn() && request.auth.uid == inviteeUid;
-      allow create: if signedIn() &&
-          request.auth.uid == inviteeUid &&
-          request.resource.data.inviteeUid == request.auth.uid &&
-          request.resource.data.rewardXp == 50 &&
-          request.resource.data.referrerUid != request.auth.uid &&
-          get(
-            /databases/$(database)/documents/referralCodes/$(request.resource.data.code)
-          ).data.ownerUid == request.resource.data.referrerUid;
+      allow get: if isOwner(inviteeUid);
+      allow create: if isOwner(inviteeUid) && isValidRedemption();
     }
 
-    match /codeGolfEntries/{entryId} {
-      // The Code Golf leaderboard is public by design: every visitor to the
-      // Ngoding Lok app can watch the live standings, the same way the
-      // certificate pages are public. Writes still require the authenticated
-      // owner to have genuinely completed the module.
-      allow read: if true;
-      allow create: if signedIn() &&
-          request.resource.data.uid == request.auth.uid &&
-          ['python', 'sql', 'java', 'cybersecurity', 'arduino']
-              .hasAny([request.resource.data.track]) &&
-          request.resource.data.bytes is int &&
-          request.resource.data.executionMs is int &&
-          request.resource.data.accuracy is number &&
-          getAfter(
-            /databases/$(database)/documents/users/$(request.auth.uid)
-          ).data.completedModuleIds.hasAny([request.resource.data.moduleId]);
-      allow update: if signedIn() &&
-          resource.data.uid == request.auth.uid &&
-          request.resource.data.uid == request.auth.uid &&
-          request.resource.data.moduleId == resource.data.moduleId &&
-          request.resource.data.track == resource.data.track &&
-          request.resource.data.bytes is int &&
-          request.resource.data.bytes <= resource.data.bytes &&
-          request.resource.data.executionMs is int &&
-          request.resource.data.accuracy is number;
+    function isValidRedemption() {
+      let redemption = request.resource.data;
+      return redemption.keys().hasOnly([
+            'inviteeUid', 'referrerUid', 'code', 'rewardXp', 'createdAt'
+          ]) &&
+          redemption.inviteeUid == request.auth.uid &&
+          redemption.referrerUid != request.auth.uid &&
+          redemption.rewardXp == 50 &&
+          get(/databases/$(database)/documents/referralCodes/$(redemption.code))
+              .data.ownerUid == redemption.referrerUid;
     }
 
-    // Certificate records are public by design: this is what lets a hiring
-    // manager or LinkedIn visitor verify a shared certificate without an app
-    // account. Creation still requires the authenticated owner to have the
-    // module in their completedModuleIds list.
+    // ------------------------------------------------------------ certificates
+    // Public by design, so that anyone with the link can verify one. They can
+    // be opened one at a time but not listed, and never change once issued.
     match /certificates/{certificateId} {
+      allow get: if true;
+      allow create: if isSignedIn() &&
+          certificateId ==
+              request.auth.uid + '_' + request.resource.data.moduleId &&
+          isValidCertificate();
+    }
+
+    function isValidCertificate() {
+      let certificate = request.resource.data;
+      let user = get(userPath(request.auth.uid)).data;
+      return certificate.keys().hasOnly([
+            'uid', 'moduleId', 'learnerName', 'score', 'issuedAt', 'verifiedBy'
+          ]) &&
+          certificate.uid == request.auth.uid &&
+          certificate.moduleId in user.completedModuleIds &&
+          certificate.score ==
+              user.moduleScores.get(certificate.moduleId, 10) &&
+          isText(certificate.learnerName, 80) &&
+          certificate.issuedAt == request.time &&
+          certificate.verifiedBy == 'Ngoding Lok';
+    }
+
+    // --------------------------------------------------------------- code golf
+    // Everyone can follow the standings. The solution behind an entry is kept
+    // apart, and only opens for learners who cleared that level themselves.
+    match /codeGolfEntries/{entryId} {
       allow read: if true;
-      allow create: if signedIn() &&
-          request.resource.data.uid == request.auth.uid &&
-          get(
-            /databases/$(database)/documents/users/$(request.auth.uid)
-          ).data.completedModuleIds.hasAny([request.resource.data.moduleId]);
-      allow update: if signedIn() &&
-          resource.data.uid == request.auth.uid &&
-          request.resource.data.uid == resource.data.uid &&
-          request.resource.data.moduleId == resource.data.moduleId;
+      allow create: if ownsEntry(entryId) && isValidEntry(entryId);
+      allow update: if ownsEntry(entryId) && isValidEntry(entryId) &&
+          request.resource.data.bytes <= resource.data.bytes;
+    }
+
+    match /codeGolfSources/{entryId} {
+      allow get: if isSignedIn() &&
+          hasCleared(request.auth.uid, resource.data.moduleId);
+      allow create, update: if ownsEntry(entryId) &&
+          request.resource.data.keys()
+              .hasOnly(['uid', 'moduleId', 'source', 'updatedAt']) &&
+          isText(request.resource.data.source, 12000) &&
+          request.resource.data.source.toUtf8().size() == getAfter(
+            /databases/$(database)/documents/codeGolfEntries/$(entryId)
+          ).data.bytes;
+    }
+
+    function ownsEntry(entryId) {
+      let entry = request.resource.data;
+      return isSignedIn() &&
+          entry.uid == request.auth.uid &&
+          entryId == entry.moduleId + '_' + request.auth.uid &&
+          hasCleared(request.auth.uid, entry.moduleId);
+    }
+
+    function isValidEntry(entryId) {
+      let entry = request.resource.data;
+      let source = getAfter(
+        /databases/$(database)/documents/codeGolfSources/$(entryId)
+      ).data.source;
+      return entry.keys().hasOnly([
+            'uid', 'track', 'moduleId', 'moduleTitle', 'bytes', 'executionMs',
+            'completionScore', 'accuracy', 'playerName', 'avatar',
+            'completedAt', 'updatedAt'
+          ]) &&
+          entry.moduleId in modulesByTrack()[entry.track] &&
+          entry.bytes == source.toUtf8().size() &&
+          entry.executionMs is int &&
+          entry.executionMs >= 0 &&
+          entry.completionScore is int &&
+          entry.completionScore <= maxScores()[entry.moduleId] &&
+          entry.accuracy is number &&
+          entry.accuracy >= 0 &&
+          entry.accuracy <= 1 &&
+          isText(entry.playerName, 80) &&
+          isText(entry.moduleTitle, 120) &&
+          isText(entry.avatar, 8);
+    }
+
+    // -------------------------------------------------------------- hint quota
+    // Written by the generateSocraticHint function only.
+    match /hintUsage/{userId} {
+      allow read, write: if false;
     }
   }
 }

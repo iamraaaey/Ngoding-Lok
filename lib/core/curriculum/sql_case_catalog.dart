@@ -5,7 +5,6 @@ class SqlCase {
   final List<String> objectives;
   final List<SqlCaseTable> tables;
   final String? solution;
-  final int? xp;
 
   const SqlCase(
     this.number,
@@ -14,7 +13,6 @@ class SqlCase {
     this.objectives, {
     this.tables = const [],
     this.solution,
-    this.xp,
   });
 }
 
@@ -67,26 +65,25 @@ class SqlCaseCatalog {
         ]),
       ],
       solution: 'Vincent Malone',
-      xp: 50,
     ),
     'm6': SqlCase(
       '002',
       'The Stolen Sound',
-      'A prized vinyl record vanished from West Hollywood Records during a busy evening. The theft occurred on July 15, 1983. Track down the thief and bring them to justice.',
+      'A prized vinyl record vanished from West Hollywood Records during a busy evening. The theft occurred on July 15, 1983. Somewhere in the crime reports, a witness describes the thief.',
       [
-        'Find the crime-scene report using the date and location.',
-        'Retrieve the linked witness records and their clues.',
-        'Use the clues to identify the suspect and confirm the confession.',
+        'Check which columns a crime report has.',
+        'Filter the reports by location and date.',
+        'Return only the description of the theft.',
       ],
     ),
     'm9': SqlCase(
       '003',
       'The Miami Marina Murder',
-      'A body was found near the docks of Coral Bay Marina in the early hours of August 14, 1986. Use joins, wildcard searches, and logical deduction to find the murderer.',
+      'A body was found near the docks of Coral Bay Marina in the early hours of August 14, 1986. The gate log lists every visitor of that night, in no order at all. Whoever was seen last is the prime suspect.',
       [
-        'Locate the crime scene at Coral Bay Marina.',
-        'Join the evidence and suspect records.',
-        'Submit the murderer supported by the evidence.',
+        'Open the sightings from the gate log.',
+        'Sort them from the latest to the earliest.',
+        'Read the name in the first row.',
       ],
     ),
     'm12': SqlCase(
@@ -143,4 +140,16 @@ class SqlCaseCatalog {
 
   static SqlCase forModule(CurriculumModule module) =>
       cases[module.id] ?? _defaultCase;
+}
+
+/// How lists present a mission. SQL missions go by their case file.
+extension ModuleListing on CurriculumModule {
+  String get listTitle {
+    final sqlCase = SqlCaseCatalog.cases[id];
+    return sqlCase == null
+        ? title
+        : 'Case #${sqlCase.number}: ${sqlCase.title}';
+  }
+
+  String get listDescription => SqlCaseCatalog.cases[id]?.brief ?? description;
 }

@@ -12,12 +12,25 @@ class LogicGridConfig extends ModuleConfig {
   final int targetY;
   final int gridSize;
 
+  /// Blocked squares, as `(x, y)`. Only the Java interpreter checks them.
+  final Set<(int, int)> walls;
+
+  /// Most `move.*()` calls the source may contain, so that a level about loops
+  /// cannot be solved by writing every move out. Null means no limit.
+  final int? maxMoveCalls;
+
+  /// Keyword the solution has to use, such as `while`. Null means any.
+  final String? requiredKeyword;
+
   const LogicGridConfig({
     this.playerX = 0,
     this.playerY = 0,
     required this.targetX,
     required this.targetY,
     this.gridSize = 5,
+    this.walls = const {},
+    this.maxMoveCalls,
+    this.requiredKeyword,
   });
 }
 
@@ -65,8 +78,43 @@ class ArduinoSimulatorConfig extends ModuleConfig {
   final String projectUrl;
   final String instruction;
 
+  /// Sketch the learner copies into Wokwi. Null when [projectUrl] already
+  /// opens with its own code.
+  final String? starterSketch;
+
+  /// Questions answered from the running simulation. Wokwi cannot report back
+  /// to the app, so these are what completes the lab.
+  final List<LabCheckpoint> checkpoints;
+
   const ArduinoSimulatorConfig({
     required this.projectUrl,
     required this.instruction,
+    this.starterSketch,
+    required this.checkpoints,
   });
+}
+
+/// One question about what a running lab shows.
+class LabCheckpoint {
+  final String question;
+
+  /// Accepted answers. Case, punctuation and spacing are ignored.
+  final List<String> answers;
+
+  /// Shown once the checkpoint is passed.
+  final String explanation;
+
+  const LabCheckpoint({
+    required this.question,
+    required this.answers,
+    required this.explanation,
+  });
+
+  bool accepts(String answer) {
+    final given = _normalize(answer);
+    return given.isNotEmpty && answers.any((a) => _normalize(a) == given);
+  }
+
+  static String _normalize(String text) =>
+      text.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 }

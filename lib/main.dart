@@ -1,8 +1,12 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart';
 import 'app_theme.dart';
+import 'core/config/backend_config.dart';
 import 'core/session/app_preferences.dart';
 import 'firebase_options.dart';
 import 'presentation/screens/root_orchestrator.dart';
@@ -21,10 +25,15 @@ Future<void> main() async {
     () async {
       WidgetsFlutterBinding.ensureInitialized();
       try {
-        await Firebase.initializeApp(
-          options: DefaultFirebaseOptions.currentPlatform,
-        );
+        if (useFirebaseEmulators) {
+          await _connectToEmulators();
+        } else {
+          await Firebase.initializeApp(
+            options: DefaultFirebaseOptions.currentPlatform,
+          );
+        }
       } catch (error, stack) {
+        if (useFirebaseEmulators) rethrow;
         // A Firebase failure should not blank the whole app; log and continue
         // so the UI still renders.
         debugPrint('Firebase.initializeApp failed: $error\n$stack');
@@ -42,6 +51,15 @@ Future<void> main() async {
       }
     },
   );
+}
+
+Future<void> _connectToEmulators() async {
+  if (!kIsWeb) {
+    throw UnsupportedError('USE_FIREBASE_EMULATORS works in a browser only.');
+  }
+  await Firebase.initializeApp(options: emulatorFirebaseOptions);
+  await FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
+  FirebaseFirestore.instance.useFirestoreEmulator('localhost', 8080);
 }
 
 /// Scrolling still works everywhere (mouse wheel, touch, trackpad) — this

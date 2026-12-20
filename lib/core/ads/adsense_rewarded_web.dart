@@ -13,38 +13,30 @@ import 'package:flutter/foundation.dart';
 ///
 /// plus the `adBreak`/`adConfig` shim (already present in index.html). When
 /// the snippet is missing or the account has no fill, [isAvailable] is false
-/// or [showRewardedAd] reports unavailable. The caller reports the unavailable
-/// state; it never substitutes a fake ad card.
+/// or [showRewardedAd] reports unavailable. The caller decides what happens
+/// then; it never substitutes a fake ad card.
 class AdSenseRewarded {
   AdSenseRewarded._();
 
   /// True when web/index.html has been given a real AdSense publisher ID.
   /// The page sets this flag before Flutter boots, so the app can distinguish
   /// "the network is still loading" from "there is no live ad integration".
-  static bool get isConfigured {
-    if (!kIsWeb) return false;
-    final configured = globalContext.getProperty<JSAny?>(
-      '__NGECODE_ADSENSE_CONFIGURED__'.toJS,
-    );
-    return configured != null &&
-        configured.isA<JSBoolean>() &&
-        (configured as JSBoolean).toDart;
+  static bool get isConfigured => _flag('__NGECODE_ADSENSE_CONFIGURED__');
+
+  /// Reads a flag that the scripts in web/index.html set.
+  static bool _flag(String name) {
+    final value = globalContext.getProperty<JSAny?>(name.toJS);
+    return value != null &&
+        value.isA<JSBoolean>() &&
+        (value as JSBoolean).toDart;
   }
 
   /// True only when the adBreak shim exists and the real adsbygoogle.js
   /// script has finished loading. The page sets an explicit load flag because
   /// the fallback adBreak shim exists even before the network script arrives.
   static bool get isAvailable {
-    if (!kIsWeb || !isConfigured) return false;
+    if (!isConfigured || !_flag('__NGECODE_ADSENSE_LOADED__')) return false;
     if (!globalContext.has('adBreak')) return false;
-    final scriptLoaded = globalContext.getProperty<JSAny?>(
-      '__NGECODE_ADSENSE_LOADED__'.toJS,
-    );
-    if (scriptLoaded == null ||
-        !scriptLoaded.isA<JSBoolean>() ||
-        !(scriptLoaded as JSBoolean).toDart) {
-      return false;
-    }
     final ads = globalContext.getProperty<JSAny?>('adsbygoogle'.toJS);
     return ads != null && ads.isA<JSObject>();
   }
@@ -52,6 +44,7 @@ class AdSenseRewarded {
   /// Waits for the async AdSense script to finish loading. Without this wait,
   /// a player who taps Hint during the first page load is incorrectly told
   /// that no live ad is available before `adsbygoogle.js` has initialized.
+  /// Gives up at once when the script was blocked, as ad blockers do.
   static Future<bool> waitUntilAvailable({
     Duration timeout = const Duration(seconds: 8),
   }) async {
@@ -59,6 +52,7 @@ class AdSenseRewarded {
     final deadline = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(deadline)) {
       if (isAvailable) return true;
+      if (_flag('__NGECODE_ADSENSE_BLOCKED__')) return false;
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     return isAvailable;
@@ -66,15 +60,15 @@ class AdSenseRewarded {
 
   /// Requests a rewarded ad break. [onRewarded] fires only when AdSense
   /// reports the ad was fully viewed; [onDismissed] when the player closed
-  /// it early; [onUnavailable] when there is no fill (callers should fall
-  /// back to the hint flow). Exactly one of the three is invoked.
+  /// it early; [onUnavailable] when there is no fill. Exactly one of the
+  /// three is invoked.
   static void showRewardedAd({
     required VoidCallback onRewarded,
-    VoidCallback? onDismissed,
-    ValueChanged<String>? onUnavailable,
+    required VoidCallback onDismissed,
+    required ValueChanged<String> onUnavailable,
   }) {
     if (!isAvailable) {
-      onUnavailable?.call('AdSense is not configured on this page.');
+      onUnavailable('AdSense is not configured on this page.');
       return;
     }
 
@@ -87,32 +81,29 @@ class AdSenseRewarded {
       action();
     }
 
-    // Belt-and-braces: if AdSense never resolves the placement (adBreakDone
-    // not firing), release the caller instead of hanging the hint flow.
+    // Belt-and-braces: if AdSense never offers an ad (adBreakDone not firing),
+    // release the caller instead of hanging the hint flow. An ad that has
+    // started may take longer than this.
     timeout = Timer(const Duration(seconds: 12), () {
-      settle(
-        () => onUnavailable?.call('No sponsor ad is available right now.'),
-      );
+      settle(() => onUnavailable('No sponsor ad is available right now.'));
     });
 
     final options = JSObject()
       ..setProperty('type'.toJS, 'reward'.toJS)
       ..setProperty('name'.toJS, 'hint_unlock'.toJS)
-      // Force test ad for debugging
-      ..setProperty('test'.toJS, 'on'.toJS)
       // The player already opted in by tapping "Get Hint (Ad)", so show the
       // ad as soon as AdSense says one is ready.
       ..setProperty(
         'beforeReward'.toJS,
         ((JSFunction showAdFn) {
+          // Too late: the caller has already moved on.
+          if (settled) return;
+          timeout?.cancel();
           showAdFn.callAsFunction();
         }).toJS,
       )
       ..setProperty('adViewed'.toJS, (() => settle(onRewarded)).toJS)
-      ..setProperty(
-        'adDismissed'.toJS,
-        (() => settle(() => onDismissed?.call())).toJS,
-      )
+      ..setProperty('adDismissed'.toJS, (() => settle(onDismissed)).toJS)
       ..setProperty(
         'adBreakDone'.toJS,
         ((JSObject placementInfo) {
@@ -124,10 +115,10 @@ class AdSenseRewarded {
             case 'viewed':
               settle(onRewarded);
             case 'dismissed':
-              settle(() => onDismissed?.call());
+              settle(onDismissed);
             default:
               settle(
-                () => onUnavailable?.call(
+                () => onUnavailable(
                   'No sponsor ad is available right now ($statusText).',
                 ),
               );

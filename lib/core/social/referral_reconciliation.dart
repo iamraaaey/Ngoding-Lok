@@ -2,26 +2,23 @@
 ///
 /// The redemption record is the source of truth. This lets a newer client
 /// recover an invitee profile that was saved by an older client before the
-/// referral fields were made race-safe.
+/// referral fields were made race-safe. It covers the invitee's side only:
+/// firestore.rules does not let learners read or edit each other's profile.
 class ReferralReconciliationPlan {
   static const int rewardXp = 50;
 
   final String referrerUid;
   final List<String> inviteeFriendIds;
-  final List<String> referrerFriendIds;
   final bool restoresReferralMetadata;
   final bool awardsInvitee;
   final int inviteeXp;
-  final bool needsReferrerUpdate;
 
   const ReferralReconciliationPlan._({
     required this.referrerUid,
     required this.inviteeFriendIds,
-    required this.referrerFriendIds,
     required this.restoresReferralMetadata,
     required this.awardsInvitee,
     required this.inviteeXp,
-    required this.needsReferrerUpdate,
   });
 
   /// Returns null when [redemption] is not a valid, completed referral for
@@ -31,7 +28,6 @@ class ReferralReconciliationPlan {
     required String inviteeUid,
     required Map<String, dynamic> redemption,
     required Map<String, dynamic> invitee,
-    required Map<String, dynamic> referrer,
   }) {
     final redemptionInviteeUid = redemption['inviteeUid'] as String?;
     final referrerUid = redemption['referrerUid'] as String?;
@@ -47,23 +43,15 @@ class ReferralReconciliationPlan {
     final inviteeFriendIds = _union(_strings(invitee['friendIds']), [
       referrerUid,
     ]);
-    final referrerFriendIds = _union(_strings(referrer['friendIds']), [
-      inviteeUid,
-    ]);
     final hasReward = invitee['referralRewardClaimed'] == true;
     final restoresMetadata = invitee['referredBy'] != referrerUid || !hasReward;
 
     return ReferralReconciliationPlan._(
       referrerUid: referrerUid,
       inviteeFriendIds: inviteeFriendIds,
-      referrerFriendIds: referrerFriendIds,
       restoresReferralMetadata: restoresMetadata,
       awardsInvitee: !hasReward,
       inviteeXp: (invitee['xp'] as num?)?.toInt() ?? 0,
-      needsReferrerUpdate: !_sameStrings(
-        referrerFriendIds,
-        _strings(referrer['friendIds']),
-      ),
     );
   }
 

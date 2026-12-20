@@ -34,7 +34,7 @@ class Lexer {
         tokens.add(Token(TokenType.empty, trimmed, lineNumber));
         continue;
       }
-      if (trimmed.startsWith('//')) {
+      if (trimmed.startsWith('//') || trimmed.startsWith('#')) {
         tokens.add(Token(TokenType.comment, trimmed, lineNumber));
         continue;
       }

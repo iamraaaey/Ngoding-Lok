@@ -1,11 +1,15 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import '../../core/curriculum/curriculum_module.dart';
+import '../../core/curriculum/language_track.dart';
 import '../../core/curriculum/module_config.dart';
+import '../../core/interpreter/java_interpreter.dart';
 import '../../core/interpreter/lexer.dart';
 import '../../core/interpreter/parser.dart';
-import '../../core/session/hint_service.dart';
+import '../../core/session/api_service.dart';
+import '../../core/session/level_session.dart';
 import '../../core/state/game_state.dart';
-import '../../core/timer/game_timer_controller.dart';
 import '../theme/landing_tokens.dart';
 import '../widgets/code_editor.dart';
 import '../widgets/console_log.dart';
@@ -14,31 +18,17 @@ import '../widgets/game_header.dart';
 import '../widgets/hint_banner.dart';
 import '../widgets/landing/landing_surface.dart';
 
-/// Logic-grid gameplay screen: wires the code editor input through the
-/// lexer/parser pipeline and drives the execution queue against the game
-/// canvas and console log, one tick at a time. The interpreter pipeline
-/// (Lexer/Parser/GameState/GameCanvas/CodeEditor) is unchanged from the
-/// original single-module app — only the surrounding chrome (header,
-/// timer, hint, win-flow) is new.
+/// Logic-grid gameplay screen: turns the code into a queue of steps and plays
+/// them on the game canvas and console log, one tick at a time. Java levels
+/// run in the [JavaInterpreter]; the others are plain lists of moves.
 class GridGameScreen extends StatefulWidget {
-  final CurriculumModule module;
-  final void Function({
-    required VoidCallback onGranted,
-    VoidCallback? onCancelled,
-  })
-  onRequestHintAd;
-  final Future<void> Function({
-    required int linesUsed,
-    required int executionMs,
-    String? sourceCode,
-  })
-  onWin;
+  final LevelSession session;
+  final WinCallback onWin;
   final VoidCallback onBack;
 
   const GridGameScreen({
     super.key,
-    required this.module,
-    required this.onRequestHintAd,
+    required this.session,
     required this.onWin,
     required this.onBack,
   });
@@ -48,141 +38,104 @@ class GridGameScreen extends StatefulWidget {
 }
 
 class _GridGameScreenState extends State<GridGameScreen> {
+  late final CurriculumModule _module = widget.session.module;
+  late final LogicGridConfig _config = _module.config as LogicGridConfig;
   late final TextEditingController _codeController = TextEditingController(
-    text: widget.module.initialCode,
+    text: _module.initialCode,
   );
-  final Lexer _lexer = Lexer();
   final List<String> _consoleLogs = [];
-  final GameTimerController _timerController = GameTimerController();
-  final HintService _hintService = HintService();
 
-  late GameState _state;
-  bool _hasHint = false;
-  bool _isFetchingHint = false;
-  String? _dynamicHintMessage;
+  late GameState _state = _startState;
   bool _isSyncing = false;
 
-  @override
-  void initState() {
-    super.initState();
-    final config = widget.module.config as LogicGridConfig;
-    _state = GameState(
-      playerX: config.playerX,
-      playerY: config.playerY,
-      targetX: config.targetX,
-      targetY: config.targetY,
-      gridSize: config.gridSize,
-    );
-    _timerController.start();
-  }
+  GameState get _startState => GameState(
+    playerX: _config.playerX,
+    playerY: _config.playerY,
+    targetX: _config.targetX,
+    targetY: _config.targetY,
+    gridSize: _config.gridSize,
+    walls: _config.walls,
+  );
 
   @override
   void dispose() {
     _codeController.dispose();
-    _timerController.dispose();
     super.dispose();
   }
 
-  void _log(String message) => setState(() => _consoleLogs.add(message));
+  List<ExecutionStep> _interpret(String source) =>
+      _module.track == LanguageTrack.java
+      ? JavaInterpreter(_config).run(source)
+      : Parser(gridSize: _config.gridSize).run(
+          Lexer().tokenize(source),
+          startX: _config.playerX,
+          startY: _config.playerY,
+          targetX: _config.targetX,
+          targetY: _config.targetY,
+        );
 
-  void _onGetHint() {
-    _timerController.stop();
-    widget.onRequestHintAd(
-      onGranted: () {
-        setState(() {
-          _hasHint = true;
-          _isFetchingHint = true;
-        });
-        _timerController.start();
-        _loadDynamicHint();
-      },
-      onCancelled: () => _timerController.start(),
-    );
-  }
-
-  Future<void> _loadDynamicHint() async {
-    final config = widget.module.config as LogicGridConfig;
-    final result = await _hintService.fetchSocraticHint(
-      moduleType: 'logic_grid',
-      moduleId: widget.module.id,
-      moduleTitle: widget.module.title,
-      levelObjective: widget.module.description,
-      moduleContext:
-          'Grid size: ${config.gridSize}x${config.gridSize}. Start: '
-          '(${config.playerX}, ${config.playerY}). Target: '
-          '(${config.targetX}, ${config.targetY}).',
-      currentCode: _codeController.text,
-    );
-    if (!mounted) return;
-    setState(() {
-      _dynamicHintMessage = result?.hintMessage;
-      _isFetchingHint = false;
-    });
-  }
+  /// Loops can take many steps. Those play faster, so that the longest run
+  /// still ends within ten seconds.
+  static Duration _tickFor(int stepCount) => Duration(
+    milliseconds: stepCount <= 10 ? 600 : math.max(80, 6000 ~/ stepCount),
+  );
 
   Future<void> _executeCode() async {
     if (_state.isExecuting) return;
 
+    final source = _codeController.text;
+    final steps = _interpret(source);
     setState(() {
-      _consoleLogs.clear();
-      _state = _state.reset().copyWith(isExecuting: true);
+      _consoleLogs
+        ..clear()
+        ..add('Starting execution loop...');
+      _state = _startState.copyWith(isExecuting: true);
     });
-    _log('Starting execution loop...');
-
-    final tokens = _lexer.tokenize(_codeController.text);
-    final parser = Parser(gridSize: _state.gridSize);
-    final steps = parser.run(
-      tokens,
-      startX: (widget.module.config as LogicGridConfig).playerX,
-      startY: (widget.module.config as LogicGridConfig).playerY,
-      targetX: _state.targetX,
-      targetY: _state.targetY,
-    );
 
     for (final step in steps) {
       setState(() => _state = _state.copyWith(activeLineIndex: step.line - 1));
-      await Future.delayed(const Duration(milliseconds: 600));
-
-      switch (step.result) {
-        case ExecutionResultType.moved:
-          setState(
-            () => _state = _state.copyWith(playerX: step.x, playerY: step.y),
-          );
-          _log('Line ${step.line}: Moved to (${step.x}, ${step.y})');
-          break;
-        case ExecutionResultType.goalReached:
-          setState(
-            () => _state = _state.copyWith(
-              playerX: step.x,
-              playerY: step.y,
-              goalReached: true,
-            ),
-          );
-          _log('Success! Goal reached successfully.');
-          break;
-        case ExecutionResultType.outOfBounds:
-        case ExecutionResultType.syntaxError:
-          _log('Line ${step.line}: Error - ${step.detail}');
-          break;
-      }
+      await Future<void>.delayed(_tickFor(steps.length));
+      if (!mounted) return;
+      setState(() => _show(step));
     }
 
-    setState(
-      () => _state = _state.copyWith(isExecuting: false, activeLineIndex: -1),
+    final solved = _state.goalReached;
+    setState(() {
+      if (steps.isEmpty || steps.last.result == ExecutionResultType.moved) {
+        _consoleLogs.add(
+          'Program ended at (${_state.playerX}, ${_state.playerY}). '
+          'The flag is at (${_state.targetX}, ${_state.targetY}).',
+        );
+      }
+      _state = _state.copyWith(isExecuting: false, activeLineIndex: -1);
+      _isSyncing = solved;
+    });
+    if (!solved) {
+      widget.session.recordFailedRun();
+      return;
+    }
+    await widget.onWin(
+      linesUsed: ApiService.countLines(source),
+      executionMs: widget.session.elapsedMs,
+      sourceCode: source,
     );
+  }
 
-    if (_state.goalReached) {
-      _timerController.stop();
-      setState(() => _isSyncing = true);
-      final validLines = _codeController.text
-          .split('\n')
-          .where((l) => l.trim().isNotEmpty)
-          .length;
-      await widget.onWin(
-        linesUsed: validLines,
-        executionMs: _timerController.elapsedSeconds.value * 1000,
-        sourceCode: _codeController.text,
-      );
+  void _show(ExecutionStep step) {
+    switch (step.result) {
+      case ExecutionResultType.moved:
+        _state = _state.copyWith(playerX: step.x, playerY: step.y);
+        _consoleLogs.add('Line ${step.line}: Moved to (${step.x}, ${step.y})');
+      case ExecutionResultType.goalReached:
+        _state = _state.copyWith(
+          playerX: step.x,
+          playerY: step.y,
+          goalReached: true,
+        );
+        _consoleLogs.add('Success! Goal reached successfully.');
+      case ExecutionResultType.outOfBounds:
+      case ExecutionResultType.syntaxError:
+        _consoleLogs.add('Line ${step.line}: Error - ${step.detail}');
     }
   }
 
@@ -198,21 +151,16 @@ class _GridGameScreenState extends State<GridGameScreen> {
             child: Column(
               children: [
                 GameHeader(
-                  title: widget.module.title,
+                  title: _module.title,
                   icon: Icons.videogame_asset,
-                  timerController: _timerController,
-                  hasHint: _hasHint,
+                  session: widget.session,
+                  currentWork: () => _codeController.text,
                   isExecuting: _state.isExecuting,
                   isSyncing: _isSyncing,
                   onBack: widget.onBack,
-                  onGetHint: _hasHint ? null : _onGetHint,
                   onRun: _executeCode,
                 ),
-                if (_hasHint)
-                  HintBanner(
-                    hint: _dynamicHintMessage ?? widget.module.hint,
-                    isLoading: _isFetchingHint,
-                  ),
+                HintBanner(session: widget.session),
                 Expanded(flex: 3, child: GameCanvas(state: _state)),
                 Expanded(
                   flex: 2,

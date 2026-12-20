@@ -1,62 +1,36 @@
-import { onRequest } from "firebase-functions/v2/https";
-import { defineSecret } from "firebase-functions/params";
+import { GoogleGenAI, Schema, Type } from "@google/genai";
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
-import { GoogleGenAI, Type, Schema } from "@google/genai";
+import { getFirestore } from "firebase-admin/firestore";
+import { logger } from "firebase-functions";
+import { defineSecret } from "firebase-functions/params";
+import { onRequest } from "firebase-functions/v2/https";
+import {
+  BadRequest,
+  buildPrompt,
+  Hint,
+  HintRequest,
+  leaksSolution,
+  parseHint,
+  parseHintRequest,
+  SYSTEM_PROMPT,
+} from "./hints";
+import { takeHintFromQuota } from "./quota";
 
-const geminiApiKey = defineSecret("GEMINI_API_KEY");
 initializeApp();
 
-const MODULE_DSL_NOTES: Record<string, string> = {
-  logic_grid:
-    "The student writes movement commands on a grid, one per line: " +
-    "move.right(); move.left(); move.up(); move.down();",
-  sql_terminal:
-    "The student writes a single SQL query against a `users` table to " +
-    "satisfy the stated objective.",
-  rocket_flight:
-    "The student writes a launch sequence, one command per line: " +
-    "sys.preflight(); engine.start(); throttle(N); — engine.start() " +
-    "before sys.preflight() destroys the rocket, and throttle() before " +
-    "engine.start() is a no-op.",
-  cybersecurity_room:
-    "This is an educational, simulated cybersecurity room. The student may " +
-    "inspect fictional evidence, choose safe defensive actions, or answer " +
-    "scenario questions. Keep the advice defensive, high-level, and specific " +
-    "to the safe simulation; never provide real-world exploitation steps, " +
-    "malicious payloads, or credential-harvesting guidance.",
-  arduino_simulator:
-    "The student works in an embedded Wokwi ESP32 simulation. Guide them to " +
-    "inspect the sketch, run the simulation, and use the serial monitor. Do " +
-    "not invent a complete sketch or reveal a finished implementation.",
-};
+const geminiApiKey = defineSecret("GEMINI_API_KEY");
 
-const SYSTEM_PROMPT = `You are a strict, encouraging computer science tutor \
-inside a coding game. A student is stuck on a level. You will be given the \
-level's objective, their current work (which can be code, answers, or a \
-description of their actions), and notes on the kind of module they're using.
+/** Override in functions/.env when Google retires this model. */
+const HINT_MODEL = process.env.HINT_MODEL || "gemini-3.5-flash-lite";
 
-Your job: identify the single most important flaw preventing their current work from \
-meeting the objective, and respond with ONE short, indirect hint — phrased \
-as a guiding question or observation, never as a direct instruction.
+/** Browsers may call the function from the hosted app only. */
+const ALLOWED_ORIGINS = [
+  "https://ngoding-lok.web.app",
+  "https://ngoding-lok.firebaseapp.com",
+];
 
-Rules:
-- NEVER reveal the corrected code or the exact fix.
-- NEVER simply restate the objective back to them.
-- Keep the hint to 1-2 sentences.
-- If the current work is empty or clearly hasn't been started, nudge them toward \
-the first concept they need, without giving the answer.`;
-
-interface HintRequestBody {
-  moduleType?: string;
-  moduleId?: string;
-  moduleTitle?: string;
-  moduleContext?: string;
-  levelObjective?: string;
-  currentCode?: string;
-}
-
-const responseSchema: Schema = {
+const HINT_SCHEMA: Schema = {
   type: Type.OBJECT,
   properties: {
     hintTitle: { type: Type.STRING },
@@ -66,90 +40,97 @@ const responseSchema: Schema = {
 };
 
 export const generateSocraticHint = onRequest(
-  { secrets: [geminiApiKey], cors: true, region: "us-central1" },
+  {
+    region: "us-central1",
+    secrets: [geminiApiKey],
+    cors: ALLOWED_ORIGINS,
+    maxInstances: 10,
+    timeoutSeconds: 30,
+  },
   async (req, res) => {
     if (req.method !== "POST") {
       res.status(405).json({ error: "Method not allowed" });
       return;
     }
 
-    const authorization = req.get("authorization") ?? "";
-    if (!authorization.startsWith("Bearer ")) {
+    const token = /^Bearer (.+)$/.exec(req.get("authorization") ?? "")?.[1];
+    if (!token) {
       res.status(401).json({ error: "Firebase authentication is required" });
       return;
     }
-
+    let uid: string;
     try {
-      await getAuth().verifyIdToken(authorization.substring("Bearer ".length));
-    } catch (_) {
+      uid = (await getAuth().verifyIdToken(token)).uid;
+    } catch {
       res.status(401).json({ error: "Invalid Firebase authentication token" });
       return;
     }
 
-    const body = (req.body ?? {}) as HintRequestBody;
-    const moduleType = typeof body.moduleType === "string"
-      ? body.moduleType.trim()
-      : "";
-    const moduleId = typeof body.moduleId === "string" ? body.moduleId.trim() : "";
-    const moduleTitle = typeof body.moduleTitle === "string"
-      ? body.moduleTitle.trim()
-      : "";
-    const moduleContext = typeof body.moduleContext === "string"
-      ? body.moduleContext.trim()
-      : "";
-    const levelObjective = typeof body.levelObjective === "string"
-      ? body.levelObjective.trim()
-      : "";
-    const currentCode = typeof body.currentCode === "string"
-      ? body.currentCode.trim()
-      : "";
-
-    if (!levelObjective) {
-      res.status(400).json({ error: "levelObjective is required" });
+    let request: HintRequest;
+    try {
+      request = parseHintRequest(req.body);
+    } catch (error) {
+      if (!(error instanceof BadRequest)) throw error;
+      res.status(error.status).json({ error: error.message });
       return;
     }
-    if (
-      moduleId.length > 200 ||
-      moduleTitle.length > 500 ||
-      moduleContext.length > 8000 ||
-      levelObjective.length > 2000 ||
-      currentCode.length > 12000
-    ) {
-      res.status(413).json({ error: "Hint input is too large" });
+
+    // Without a working quota check, refuse rather than call Gemini unmetered.
+    try {
+      const quota = await takeHintFromQuota(getFirestore(), uid);
+      if (!quota.allowed) {
+        res.set("Retry-After", String(quota.retryAfterSeconds));
+        res.status(429).json({
+          error: "Hourly hint limit reached",
+          retryAfterSeconds: quota.retryAfterSeconds,
+        });
+        return;
+      }
+    } catch (error) {
+      logger.error("Hint quota check failed", error);
+      res.status(503).json({ error: "Hints are unavailable right now" });
       return;
     }
 
     try {
-      const ai = new GoogleGenAI({ apiKey: geminiApiKey.value() });
-
-      const dslNotes =
-        MODULE_DSL_NOTES[moduleType] ?? "No additional syntax notes.";
-
-      const prompt = `Module: ${moduleTitle || moduleId || moduleType || "Unknown module"}\n\nLevel objective: ${levelObjective}\n\nModule context: ${moduleContext || "No additional context."}\n\nLanguage notes: ${dslNotes}\n\nStudent's current work:\n${currentCode || "(not started)"}`;
-
-      const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
-        contents: prompt,
-        config: {
-          systemInstruction: SYSTEM_PROMPT,
-          responseMimeType: "application/json",
-          responseSchema: responseSchema,
-          temperature: 0.7,
-        }
-      });
-
-      const responseText = response.text;
-      if (!responseText) {
-        res.status(502).json({ error: "Model did not return a valid hint" });
+      const hint = await askGemini(request);
+      if (!hint) {
+        res.status(502).json({ error: "Model did not return a usable hint" });
         return;
       }
-
-      const parsed = JSON.parse(responseText);
-
-      res.status(200).json(parsed);
-    } catch (err) {
-      console.error("generateSocraticHint failed", err);
+      res.status(200).json({ ...hint, hintLevel: request.level });
+    } catch (error) {
+      logger.error("Hint generation failed", error);
       res.status(502).json({ error: "Hint generation failed" });
     }
   }
 );
+
+/** Asks for a hint, and once more if the first one gives the answer away. */
+async function askGemini(request: HintRequest): Promise<Hint | null> {
+  const ai = new GoogleGenAI({
+    apiKey: geminiApiKey.value(),
+    httpOptions: { timeout: 10_000 },
+  });
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const response = await ai.models.generateContent({
+      model: HINT_MODEL,
+      contents: buildPrompt(request),
+      config: {
+        systemInstruction: SYSTEM_PROMPT,
+        responseMimeType: "application/json",
+        responseSchema: HINT_SCHEMA,
+        maxOutputTokens: 1024,
+      },
+    });
+    const hint = parseHint(response.text);
+    if (hint && !leaksSolution(request, hint)) return hint;
+    logger.warn("Discarded an unusable hint", {
+      moduleId: request.moduleId,
+      level: request.level,
+      attempt,
+      reason: hint ? "contains code" : "unreadable answer",
+    });
+  }
+  return null;
+}

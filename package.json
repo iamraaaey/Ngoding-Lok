@@ -1,7 +1,12 @@
 {
+  "name": "ngoding-lok-rules-tests",
+  "private": true,
+  "description": "Tests for firestore.rules. The app itself is a Flutter project.",
+  "scripts": {
+    "test": "firebase emulators:exec --only firestore --project demo-ngoding-lok \"node --test test/rules/*.test.js\""
+  },
   "devDependencies": {
-    "@types/node": "^26.1.1",
-    "ts-node": "^10.9.2",
-    "typescript": "^7.0.2"
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase": "^13.5.1"
   }
 }

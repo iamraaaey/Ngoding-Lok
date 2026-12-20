@@ -24,6 +24,7 @@ class HomeDashboardScreen extends StatefulWidget {
   final void Function(CurriculumModule module) onResume;
   final VoidCallback onOpenMap;
   final VoidCallback onOpenCodeGolf;
+  final VoidCallback? onOpenLeaderboard;
   final VoidCallback onOpenProfile;
   final VoidCallback? onOpenFriends;
   final VoidCallback? onOpenCertificates;
@@ -38,6 +39,7 @@ class HomeDashboardScreen extends StatefulWidget {
     required this.onResume,
     required this.onOpenMap,
     required this.onOpenCodeGolf,
+    this.onOpenLeaderboard,
     required this.onOpenProfile,
     this.onOpenFriends,
     this.onOpenCertificates,
@@ -174,6 +176,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen>
         skin: skin,
         onOpenMap: widget.onOpenMap,
         onOpenCodeGolf: widget.onOpenCodeGolf,
+        onOpenLeaderboard: widget.onOpenLeaderboard,
         onOpenProfile: widget.onOpenProfile,
         onOpenFriends: widget.onOpenFriends,
         onOpenCertificates: widget.onOpenCertificates,
@@ -214,9 +217,10 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen>
                           // Wide screens: hero + league share the top row, nav
                           // fills a full-width grid below — no dead side margins.
                           if (constraints.maxWidth >= 720) {
+                            // Room for a level description of two lines.
                             final panelHeight = constraints.maxWidth < 1280
                                 ? 230.0
-                                : 184.0;
+                                : 204.0;
                             return Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
@@ -670,6 +674,7 @@ class _LeagueTracker extends StatelessWidget {
           ),
           SizedBox(height: compact ? 14 : 16),
           Container(
+            width: double.infinity,
             height: 6,
             decoration: BoxDecoration(border: Border.all(color: skin.border)),
             child: FractionallySizedBox(
@@ -708,6 +713,7 @@ class _HubNav extends StatelessWidget {
   final _Skin skin;
   final VoidCallback onOpenMap;
   final VoidCallback onOpenCodeGolf;
+  final VoidCallback? onOpenLeaderboard;
   final VoidCallback onOpenProfile;
   final VoidCallback? onOpenFriends;
   final VoidCallback? onOpenCertificates;
@@ -718,6 +724,7 @@ class _HubNav extends StatelessWidget {
     required this.skin,
     required this.onOpenMap,
     required this.onOpenCodeGolf,
+    this.onOpenLeaderboard,
     required this.onOpenProfile,
     this.onOpenFriends,
     this.onOpenCertificates,
@@ -744,6 +751,15 @@ class _HubNav extends StatelessWidget {
         skin: skin,
         onTap: onOpenCodeGolf,
       ),
+      if (onOpenLeaderboard != null)
+        _NavTile(
+          icon: Icons.leaderboard,
+          accent: LandingTokens.ember,
+          title: 'Leaderboard',
+          subtitle: 'Global XP rankings',
+          skin: skin,
+          onTap: onOpenLeaderboard!,
+        ),
       _NavTile(
         icon: Icons.person,
         accent: LandingTokens.signal,
@@ -775,7 +791,7 @@ class _HubNav extends StatelessWidget {
           icon: Icons.insights,
           accent: const Color(0xFF9E9CFF),
           title: 'Performance Report',
-          subtitle: 'Accuracy, pace & progress',
+          subtitle: 'Progress, pace & hints',
           skin: skin,
           onTap: onOpenReport!,
         ),

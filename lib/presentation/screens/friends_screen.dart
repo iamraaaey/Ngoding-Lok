@@ -181,14 +181,6 @@ class _FriendsScreenState extends State<FriendsScreen> {
                           fontSize: 18,
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        friend.email,
-                        style: LandingTokens.mono(
-                          fontSize: 11,
-                          color: skin.faint,
-                        ),
-                      ),
                     ],
                   ),
                 ),
@@ -204,11 +196,6 @@ class _FriendsScreenState extends State<FriendsScreen> {
             _DetailMetricRow(
               label: 'Modules cleared',
               value: '${friend.completedCount}',
-            ),
-            const SizedBox(height: 8),
-            _DetailMetricRow(
-              label: 'Streak freezes',
-              value: '${friend.streakFreezes}',
             ),
           ],
         ),
@@ -599,7 +586,7 @@ class _FriendRow extends StatelessWidget {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    friend.email,
+                    '${friend.completedCount} cleared · ${friend.streak}-day streak',
                     style: LandingTokens.mono(fontSize: 10, color: skin.faint),
                   ),
                 ],

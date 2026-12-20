@@ -21,15 +21,13 @@ class ProfileScreen extends StatefulWidget {
   final String? uid;
   final UserRepository? repository;
 
-  /// Attempts to buy a Streak Freeze with XP; returns whether it succeeded
-  /// (false when the player can't afford it). Implemented by the orchestrator
-  /// so it can mutate the shared session.
-  final bool Function() onPurchaseStreakFreeze;
+  /// Attempts to buy a Streak Freeze with XP, and returns what to tell the
+  /// player. Implemented by the orchestrator so it can update the shared
+  /// session.
+  final Future<String> Function() onPurchaseStreakFreeze;
   final VoidCallback? onOpenFriends;
   final VoidCallback? onOpenCertificates;
   final VoidCallback onBack;
-
-  static const int streakFreezeCost = 200;
 
   const ProfileScreen({
     super.key,
@@ -87,7 +85,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 class _ProfileBody extends StatelessWidget {
   final UserSession user;
   final bool live;
-  final bool Function() onPurchaseStreakFreeze;
+  final Future<String> Function() onPurchaseStreakFreeze;
   final VoidCallback? onOpenFriends;
   final VoidCallback? onOpenCertificates;
   final VoidCallback onBack;
@@ -101,8 +99,6 @@ class _ProfileBody extends StatelessWidget {
     required this.onBack,
   });
 
-  static const int streakFreezeCost = ProfileScreen.streakFreezeCost;
-
   @override
   Widget build(BuildContext context) {
     final skin = NoirSkin.of(context);
@@ -110,19 +106,12 @@ class _ProfileBody extends StatelessWidget {
     final profileCard = _ProfileCard(user: user, skin: skin, live: live);
     final streakCard = _StreakCard(
       user: user,
-      cost: streakFreezeCost,
+      cost: UserRepository.streakFreezeCost,
       skin: skin,
-      onBuy: () {
-        final ok = onPurchaseStreakFreeze();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              ok
-                  ? 'Streak Freeze purchased! ($streakFreezeCost XP spent)'
-                  : 'Not enough XP for a Streak Freeze ($streakFreezeCost needed).',
-            ),
-          ),
-        );
+      onBuy: () async {
+        final messenger = ScaffoldMessenger.of(context);
+        final message = await onPurchaseStreakFreeze();
+        messenger.showSnackBar(SnackBar(content: Text(message)));
       },
     );
     final badgesCard = _BadgesCard(user: user, skin: skin);
@@ -746,11 +735,11 @@ class _LinkGitHubButtonState extends State<_LinkGitHubButton> {
   }
 }
 
-class _StreakCard extends StatelessWidget {
+class _StreakCard extends StatefulWidget {
   final UserSession user;
   final int cost;
   final NoirSkin skin;
-  final VoidCallback onBuy;
+  final Future<void> Function() onBuy;
 
   const _StreakCard({
     required this.user,
@@ -760,7 +749,21 @@ class _StreakCard extends StatelessWidget {
   });
 
   @override
+  State<_StreakCard> createState() => _StreakCardState();
+}
+
+class _StreakCardState extends State<_StreakCard> {
+  bool _isBuying = false;
+
+  Future<void> _buy() async {
+    setState(() => _isBuying = true);
+    await widget.onBuy();
+    if (mounted) setState(() => _isBuying = false);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final _StreakCard(:user, :cost, :skin) = widget;
     return NoirPanel(
       skin: skin,
       child: Column(
@@ -822,7 +825,7 @@ class _StreakCard extends StatelessWidget {
               GradientButton(
                 label: '$cost XP',
                 icon: Icons.ac_unit,
-                onPressed: onBuy,
+                onPressed: _isBuying ? null : _buy,
                 compact: true,
               ),
             ],

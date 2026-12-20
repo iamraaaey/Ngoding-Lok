@@ -174,8 +174,9 @@ class EvidenceTrayPanel extends StatefulWidget {
   final Map<String, dynamic> data;
   final bool malware;
   final ValueChanged<int> onHintUsed;
+  final VoidCallback onMistake;
   final VoidCallback onComplete;
-  const EvidenceTrayPanel({super.key, required this.data, required this.malware, required this.onHintUsed, required this.onComplete});
+  const EvidenceTrayPanel({super.key, required this.data, required this.malware, required this.onHintUsed, required this.onMistake, required this.onComplete});
   @override
   State<EvidenceTrayPanel> createState() => _EvidenceTrayPanelState();
 }
@@ -216,11 +217,11 @@ class _EvidenceTrayPanelState extends State<EvidenceTrayPanel> {
       final reportRequired = _number(widget.data['requiredEvidenceCount'], 2);
       final evidenceOkay = _tray.where(allValid.contains).length >= reportRequired;
       if (malicious == reportVerdict && evidenceOkay) { setState(() { _finished = true; _feedback = 'Confirmed — Trojan.GenericKD. Simulated quarantine complete.'; }); widget.onComplete(); }
-      else { setState(() => _feedback = evidenceOkay ? 'The verdict does not match the combined report evidence. Re-check the details.' : 'Build a stronger case: add ${reportRequired - _tray.where(allValid.contains).length} relevant indicator(s) to the verdict tray.'); }
+      else { widget.onMistake(); setState(() => _feedback = evidenceOkay ? 'The verdict does not match the combined report evidence. Re-check the details.' : 'Build a stronger case: add ${reportRequired - _tray.where(allValid.contains).length} relevant indicator(s) to the verdict tray.'); }
       return;
     }
-    if (!isThreat) { setState(() => _feedback = '${entry['title'] ?? entry['summary']} is not a threat. Investigate more before blocking ordinary activity.'); return; }
-    if (goodEvidence < required) { setState(() => _feedback = 'That is a possible lead, but add ${required - goodEvidence} supporting signal(s) from this entry first.'); return; }
+    if (!isThreat) { widget.onMistake(); setState(() => _feedback = '${entry['title'] ?? entry['summary']} is not a threat. Investigate more before blocking ordinary activity.'); return; }
+    if (goodEvidence < required) { widget.onMistake(); setState(() => _feedback = 'That is a possible lead, but add ${required - goodEvidence} supporting signal(s) from this entry first.'); return; }
     setState(() { _blocked.add('${entry['id']}'); _tray.clear(); _feedback = 'Nice catch — that is a real threat. The block is simulated.'; });
     final threats = _entries.where((e) => '${e['role']}' == 'genuine-threat').map((e) => '${e['id']}').toSet();
     if (threats.isNotEmpty && threats.every(_blocked.contains)) { setState(() => _finished = true); widget.onComplete(); }
@@ -260,8 +261,9 @@ class _Tray extends StatelessWidget { final Set<String> tray; final ValueChanged
 class MalwareResponsePanel extends StatefulWidget {
   final Map<String, dynamic> data;
   final ValueChanged<int> onHintUsed;
+  final VoidCallback onMistake;
   final VoidCallback onComplete;
-  const MalwareResponsePanel({super.key, required this.data, required this.onHintUsed, required this.onComplete});
+  const MalwareResponsePanel({super.key, required this.data, required this.onHintUsed, required this.onMistake, required this.onComplete});
   @override State<MalwareResponsePanel> createState() => _MalwareResponsePanelState();
 }
 
@@ -285,6 +287,7 @@ class _MalwareResponsePanelState extends State<MalwareResponsePanel> {
         setState(() { _stageIndex++; _selected = null; _stageHints = 0; _feedback = 'Correct containment. Continue with the next response tool.'; });
       }
     } else {
+      widget.onMistake();
       setState(() { _integrity = (_integrity - _penalty).clamp(0, 100).toInt(); _selected = null; _feedback = '${item['detail'] ?? 'That item is benign. Review the evidence and try again.'} Integrity dropped by $_penalty%, but the simulation remains recoverable.'; });
     }
   }
@@ -320,8 +323,8 @@ class _MalwareResolution extends StatelessWidget {
 }
 
 class MitmTrapPanel extends StatefulWidget {
-  final Map<String, dynamic> data; final ValueChanged<int> onHintUsed; final VoidCallback onComplete;
-  const MitmTrapPanel({super.key, required this.data, required this.onHintUsed, required this.onComplete});
+  final Map<String, dynamic> data; final ValueChanged<int> onHintUsed; final VoidCallback onMistake; final VoidCallback onComplete;
+  const MitmTrapPanel({super.key, required this.data, required this.onHintUsed, required this.onMistake, required this.onComplete});
   @override State<MitmTrapPanel> createState() => _MitmTrapPanelState();
 }
 
@@ -342,7 +345,7 @@ class _MitmTrapPanelState extends State<MitmTrapPanel> {
     if (area == 'lock') showDialog<void>(context: context, builder: (_) => AlertDialog(backgroundColor: const Color(0xFF101010), title: const Text('Certificate details', style: TextStyle(color: Color(0xFFFFD58A))), content: Text('${_browser['certificate'] ?? 'Certificate details unavailable.'}', style: const TextStyle(color: Color(0xFFCFCEC7), fontFamily: 'monospace')), actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))]));
   }
   void _hint() { final hints = _strings(widget.data['hints']); if (_hints >= hints.length || _decision) return; setState(() { _feedback = hints[_hints++]; }); widget.onHintUsed(_hints); }
-  void _choose(Map<String, dynamic> option) { if (_secured) return; setState(() { _outcome = '${option['scriptedOutcome'] ?? 'Review the connection and try again.'}'; _secured = option['isCorrect'] == true; }); }
+  void _choose(Map<String, dynamic> option) { if (_secured) return; if (option['isCorrect'] != true) widget.onMistake(); setState(() { _outcome = '${option['scriptedOutcome'] ?? 'Review the connection and try again.'}'; _secured = option['isCorrect'] == true; }); }
   @override Widget build(BuildContext context) {
     if (_regions.isEmpty) return const Center(child: Text('Connection-inspection data is unavailable.', style: TextStyle(color: Colors.white70)));
     final instructions = _strings(widget.data['instructions']);
@@ -371,10 +374,11 @@ IconData _itemIcon(String icon) => switch (icon) { 'warning' => Icons.warning_am
 class PhishingEmailPanel extends StatefulWidget {
   final Map<String, dynamic> data;
   final ValueChanged<int> onHintUsed;
+  final VoidCallback onMistake;
   final VoidCallback onComplete;
   final VoidCallback? onAllFlagsFound;
   final VoidCallback? onLinkTapped;
-  const PhishingEmailPanel({super.key, required this.data, required this.onHintUsed, required this.onComplete, this.onAllFlagsFound, this.onLinkTapped});
+  const PhishingEmailPanel({super.key, required this.data, required this.onHintUsed, required this.onMistake, required this.onComplete, this.onAllFlagsFound, this.onLinkTapped});
   @override State<PhishingEmailPanel> createState() => _PhishingEmailPanelState();
 }
 
@@ -391,11 +395,13 @@ class _PhishingEmailPanelState extends State<PhishingEmailPanel> {
   void _tap(String area) {
     final region = _region(area);
     if (region == null) {
+      widget.onMistake();
       setState(() => _feedback = 'That part looks normal. Keep looking for details that do not match.');
       return;
     }
     final id = '${region['id'] ?? area}';
     if (region['isRedFlag'] != true) {
+      widget.onMistake();
       setState(() => _feedback = '${region['explanation'] ?? 'That part looks normal.'}');
       return;
     }
@@ -489,8 +495,9 @@ class _EmailHotspot extends StatelessWidget {
 class InjectionBlockPanel extends StatefulWidget {
   final Map<String, dynamic> data;
   final ValueChanged<int> onHintUsed;
+  final VoidCallback onMistake;
   final VoidCallback onComplete;
-  const InjectionBlockPanel({super.key, required this.data, required this.onHintUsed, required this.onComplete});
+  const InjectionBlockPanel({super.key, required this.data, required this.onHintUsed, required this.onMistake, required this.onComplete});
   @override State<InjectionBlockPanel> createState() => _InjectionBlockPanelState();
 }
 
@@ -511,6 +518,7 @@ class _InjectionBlockPanelState extends State<InjectionBlockPanel> {
   }
   void _run() {
     if (_success) return;
+    if (!_isValid) widget.onMistake();
     setState(() { _success = _isValid; _feedback = _isValid ? 'The scripted search returns restricted catalogue items. You found the teaching flag.' : 'No hidden products matched. This combination did not make the check always true - revise the blocks.'; });
   }
   void _hint() {
@@ -550,8 +558,9 @@ bool _sameSequence(List<String> left, List<String> right) => left.length == righ
 class PhishingToBreachPanel extends StatefulWidget {
   final Map<String, dynamic> data;
   final ValueChanged<int> onHintUsed;
+  final VoidCallback onMistake;
   final VoidCallback onComplete;
-  const PhishingToBreachPanel({super.key, required this.data, required this.onHintUsed, required this.onComplete});
+  const PhishingToBreachPanel({super.key, required this.data, required this.onHintUsed, required this.onMistake, required this.onComplete});
   @override State<PhishingToBreachPanel> createState() => _PhishingToBreachPanelState();
 }
 
@@ -561,21 +570,21 @@ class _PhishingToBreachPanelState extends State<PhishingToBreachPanel> {
   Map<String, dynamic> get _breach => widget.data['breach'] is Map ? Map<String, dynamic>.from(widget.data['breach'] as Map) : const {};
   void _openLink() => setState(() { if (_phishChecked) { _showBreach = true; } else { _breached = true; } });
   @override Widget build(BuildContext context) {
-    if (_showBreach) return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('STAGE 2 / SCRIPTED LOGIN TEST', style: TextStyle(color: Color(0xFFFF5C01), fontFamily: 'monospace', fontWeight: FontWeight.bold)), const SizedBox(height: 8), Expanded(child: InjectionBlockPanel(data: _breach, onHintUsed: widget.onHintUsed, onComplete: widget.onComplete))]);
+    if (_showBreach) return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('STAGE 2 / SCRIPTED LOGIN TEST', style: TextStyle(color: Color(0xFFFF5C01), fontFamily: 'monospace', fontWeight: FontWeight.bold)), const SizedBox(height: 8), Expanded(child: InjectionBlockPanel(data: _breach, onHintUsed: widget.onHintUsed, onMistake: widget.onMistake, onComplete: widget.onComplete))]);
     if (_breached) return Center(child: Container(constraints: const BoxConstraints(maxWidth: 560), padding: const EdgeInsets.all(24), decoration: BoxDecoration(color: const Color(0xFF211716), border: Border.all(color: const Color(0xFFC34040)), borderRadius: BorderRadius.circular(8)), child: Column(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.phishing, color: Color(0xFFFFD58A), size: 42), const SizedBox(height: 12), const Text('You got phished - in this safe simulation.', style: TextStyle(color: Color(0xFFF4F3EF), fontSize: 20, fontWeight: FontWeight.bold)), const SizedBox(height: 8), const Text('The message rushed you into following a link before you checked its warning signs. In a real inbox, pause and verify first.', textAlign: TextAlign.center, style: TextStyle(color: Color(0xFFCFCEC7), height: 1.35)), const SizedBox(height: 16), FilledButton(onPressed: () => setState(() => _breached = false), style: FilledButton.styleFrom(backgroundColor: const Color(0xFFFF5C01), foregroundColor: const Color(0xFF0A0500)), child: const Text('Retry the email investigation'))])));
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('STAGE 1 / CHECK THE EMAIL', style: TextStyle(color: Color(0xFFFF5C01), fontFamily: 'monospace', fontWeight: FontWeight.bold)), const SizedBox(height: 8), Expanded(child: PhishingEmailPanel(data: _phish, onHintUsed: widget.onHintUsed, onAllFlagsFound: () => setState(() => _phishChecked = true), onComplete: () => setState(() { _phishChecked = true; _showBreach = true; }), onLinkTapped: _openLink))]);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('STAGE 1 / CHECK THE EMAIL', style: TextStyle(color: Color(0xFFFF5C01), fontFamily: 'monospace', fontWeight: FontWeight.bold)), const SizedBox(height: 8), Expanded(child: PhishingEmailPanel(data: _phish, onHintUsed: widget.onHintUsed, onMistake: widget.onMistake, onAllFlagsFound: () => setState(() => _phishChecked = true), onComplete: () => setState(() { _phishChecked = true; _showBreach = true; }), onLinkTapped: _openLink))]);
   }
 }
 
 class InvestigatePanel extends StatefulWidget {
-  final Map<String, dynamic> data; final ValueChanged<int> onHintUsed; final VoidCallback onComplete;
-  const InvestigatePanel({super.key, required this.data, required this.onHintUsed, required this.onComplete});
+  final Map<String, dynamic> data; final ValueChanged<int> onHintUsed; final VoidCallback onMistake; final VoidCallback onComplete;
+  const InvestigatePanel({super.key, required this.data, required this.onHintUsed, required this.onMistake, required this.onComplete});
   @override State<InvestigatePanel> createState() => _InvestigatePanelState();
 }
 class _InvestigatePanelState extends State<InvestigatePanel> {
   int _stage = 0, _hints = 0; String? _selected, _feedback; bool _done = false; final Set<String> _eliminated = {};
   List<Map<String, dynamic>> get _stages => _items(widget.data['stages']);
-  void _choose() { if (_done || _stage >= _stages.length || _selected == null) return; final candidate = _items(_stages[_stage]['candidates']).where((c) => '${c['id']}' == _selected).firstOrNull; if (candidate == null) return; if (candidate['correct'] == true) { if (_stage == _stages.length - 1) { setState(() { _done = true; _feedback = 'ROOT ACCESS GRANTED — simulated flag unlocked.'; }); widget.onComplete(); } else { setState(() { _stage++; _selected = null; _feedback = 'Verified. Carry that finding into the next stage.'; }); } } else { setState(() { _selected = null; _feedback = '${candidate['feedback'] ?? 'That candidate does not fit the evidence.'} Stage ${_stage + 1} is still open; earlier work is saved.'; }); } }
+  void _choose() { if (_done || _stage >= _stages.length || _selected == null) return; final candidate = _items(_stages[_stage]['candidates']).where((c) => '${c['id']}' == _selected).firstOrNull; if (candidate == null) return; if (candidate['correct'] == true) { if (_stage == _stages.length - 1) { setState(() { _done = true; _feedback = 'ROOT ACCESS GRANTED — simulated flag unlocked.'; }); widget.onComplete(); } else { setState(() { _stage++; _selected = null; _feedback = 'Verified. Carry that finding into the next stage.'; }); } } else { widget.onMistake(); setState(() { _selected = null; _feedback = '${candidate['feedback'] ?? 'That candidate does not fit the evidence.'} Stage ${_stage + 1} is still open; earlier work is saved.'; }); } }
   void _hint() { if (_hints >= _number(widget.data['hintPool'], 3) || _stage >= _stages.length) return; final decoy = _items(_stages[_stage]['candidates']).where((c) => c['correct'] != true && !_eliminated.contains('${c['id']}')).firstOrNull; if (decoy == null) return; setState(() { _hints++; _eliminated.add('${decoy['id']}'); _feedback = 'Senior analyst crossed out “${decoy['label']}”. It does not fit the chain.'; }); widget.onHintUsed(_hints); }
   @override Widget build(BuildContext context) { if (_stages.isEmpty) return const Center(child: Text('Investigation data is unavailable.', style: TextStyle(color: Colors.white70))); final stage = _stages[_stage.clamp(0, _stages.length - 1).toInt()]; final candidates = _items(stage['candidates']); return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     Wrap(spacing: 8, children: List.generate(_stages.length, (i) => Chip(label: Text('Stage ${i + 1}'), backgroundColor: i <= _stage ? const Color(0xFF161616) : const Color(0xFF202020), labelStyle: const TextStyle(color: Colors.white))),), const SizedBox(height: 12),

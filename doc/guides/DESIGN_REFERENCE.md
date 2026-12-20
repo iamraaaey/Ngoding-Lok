@@ -672,15 +672,12 @@ Future: Custom Ngoding Lok icon set
 
 ### Files Using This Design
 1. `certificate_display_enhanced.dart` - Certificate display
-2. `performance_report_enhanced_v2.dart` - Report display
+2. `performance_report_screen.dart` - Report display
 3. `landing_tokens.dart` - Color/typography constants
 4. `noir_skin.dart` - Theme provider
 
 ### Reference Files
-1. `IMPLEMENTATION_GUIDE.md` - Detailed technical guide
-2. `QUICK_INTEGRATION.md` - Integration steps
-3. `ENHANCEMENTS_SUMMARY.md` - Feature overview
-4. `DEPLOYMENT_CHECKLIST.md` - Testing checklist
+The notes written while this design was introduced are in [doc/archive](../archive/README.md).
 
 ---
 
@@ -698,4 +695,4 @@ Responsive: ✅ Approved
 
 ---
 
-*For questions about design implementation, see IMPLEMENTATION_GUIDE.md or code comments in the respective screen files.*
+*For questions about design implementation, see the code comments in the respective screen files.*

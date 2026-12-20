@@ -19,6 +19,12 @@ void main() {
       expect(tokens[2].type, TokenType.moveUp);
     });
 
+    test('reads Python style: # comments and no semicolons', () {
+      final tokens = lexer.tokenize('# a comment\nmove.up()');
+      expect(tokens[0].type, TokenType.comment);
+      expect(tokens[1].type, TokenType.moveUp);
+    });
+
     test('flags unrecognized syntax as unknown', () {
       final tokens = lexer.tokenize('teleport();');
       expect(tokens[0].type, TokenType.unknown);

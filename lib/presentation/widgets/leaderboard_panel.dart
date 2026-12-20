@@ -6,13 +6,8 @@ import '../theme/landing_tokens.dart';
 /// rows, the current player highlighted in signal green.
 class LeaderboardPanel extends StatelessWidget {
   final Stream<List<LeaderboardEntry>>? entriesStream;
-  final String currentUserName;
 
-  const LeaderboardPanel({
-    super.key,
-    required this.entriesStream,
-    required this.currentUserName,
-  });
+  const LeaderboardPanel({super.key, required this.entriesStream});
 
   Widget _rowsFor(List<LeaderboardEntry> entries) {
     return Column(
@@ -23,7 +18,7 @@ class LeaderboardPanel extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 8),
             child: Builder(
               builder: (context) {
-                final isMe = entry.name == currentUserName;
+                final isMe = entry.isCurrentUser;
                 return Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
@@ -45,7 +40,7 @@ class LeaderboardPanel extends StatelessWidget {
                       SizedBox(
                         width: 30,
                         child: Text(
-                          '#${entry.rank}',
+                          entry.rank == null ? '–' : '#${entry.rank}',
                           style: LandingTokens.mono(
                             fontSize: 11,
                             color: isMe
