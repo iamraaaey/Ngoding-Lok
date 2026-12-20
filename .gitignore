@@ -21,10 +21,8 @@ migrate_working_dir/
 # Claude Code local session/tool state
 .claude/
 
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
+# VS Code settings. They contain paths that only exist on one computer.
+.vscode/
 
 # Flutter/Dart/Pub related
 **/doc/api/
