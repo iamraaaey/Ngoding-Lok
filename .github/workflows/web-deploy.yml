@@ -6,19 +6,109 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: web-deploy-${{ github.ref }}
+  # A newer push replaces a running check, but never stops a deploy half-way.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Pinned: a newer stable release can add lints that fail the build without
+  # any change in this repository. Raise it on purpose, not by surprise.
+  FLUTTER_VERSION: 3.47.7
+  FIREBASE_TOOLS_VERSION: 15.37.0
+
 jobs:
+  # The Flutter app: static analysis, unit and widget tests, release web build.
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
       - run: flutter build web --release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ngecode-juh-web-build
           path: build/web
+          if-no-files-found: error
+
+  # The Cloud Function behind the Socratic hints: type check and tests.
+  functions:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: functions
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - run: npm ci
+      - run: npm test
+
+  # The Firestore security rules, tested against the local emulator.
+  rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm install --global firebase-tools@${{ env.FIREBASE_TOOLS_VERSION }}
+      - run: npm test
+
+  # Publishes the web app and the security rules after every push to main.
+  # Off until the repository variable DEPLOY_ENABLED is set to "true"; see
+  # "Automatic deployment" in SETUP_AND_DEPLOYMENT.md. The Cloud Function is
+  # deployed by hand.
+  deploy:
+    needs: [build, functions, rules]
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://ngoding-lok.web.app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: ngecode-juh-web-build
+          path: build/web
+      - name: Deploy hosting and Firestore rules
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::error::DEPLOY_ENABLED is on, but the secret FIREBASE_SERVICE_ACCOUNT is missing."
+            exit 1
+          fi
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-service-account.json"
+          trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          npx --yes "firebase-tools@$FIREBASE_TOOLS_VERSION" deploy \
+            --only hosting,firestore:rules \
+            --project ngoding-lok \
+            --non-interactive
