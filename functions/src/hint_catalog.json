@@ -1,0 +1,164 @@
+{
+  "m1": {
+    "kind": "logic_grid",
+    "title": "Module 1: Sequential Steps",
+    "objective": "Learn basic movement commands to navigate the grid.",
+    "context": "Grid size: 5x5. x grows to the right and y grows downwards.\nStart: (0, 0). Flag: (3, 3)."
+  },
+  "m3": {
+    "kind": "rocket_flight",
+    "title": "Module 3: Aerospace Logic",
+    "objective": "Use codeblocks to initiate preflight systems and achieve escape velocity.",
+    "context": "Target altitude: 100 km. Each throttle(N) climbs N / 5 km."
+  },
+  "m4": {
+    "kind": "logic_grid",
+    "title": "Module 4: Backtrack Basics",
+    "objective": "You start at the bottom-right corner. Retrace your steps with move.left() and move.up().",
+    "context": "Grid size: 5x5. x grows to the right and y grows downwards.\nStart: (4, 4). Flag: (0, 0)."
+  },
+  "m5": {
+    "kind": "logic_grid",
+    "title": "Module 5: The Long Trek",
+    "objective": "A bigger 7x7 frontier. Plan a longer route across the wilderness to the far corner.",
+    "context": "Grid size: 7x7. x grows to the right and y grows downwards.\nStart: (0, 0). Flag: (6, 6)."
+  },
+  "m7": {
+    "kind": "rocket_flight",
+    "title": "Module 7: High Orbit",
+    "objective": "Mission control needs a satellite parked at 250km. Sequence the launch and keep climbing.",
+    "context": "Target altitude: 250 km. Each throttle(N) climbs N / 5 km."
+  },
+  "m8": {
+    "kind": "logic_grid",
+    "title": "Module 8: Center Escape",
+    "objective": "Dropped in the middle of a 6x6 grid, the extraction point is at the top-right. Mix your directions.",
+    "context": "Grid size: 6x6. x grows to the right and y grows downwards.\nStart: (2, 2). Flag: (5, 0)."
+  },
+  "m10": {
+    "kind": "rocket_flight",
+    "title": "Module 10: Gravity Well",
+    "objective": "A heavy payload and a hungry planet: fight your way out to 400km before fuel discipline slips.",
+    "context": "Target altitude: 400 km. Each throttle(N) climbs N / 5 km."
+  },
+  "m11": {
+    "kind": "logic_grid",
+    "title": "Module 11: The Grand Maze",
+    "objective": "An 8x8 monster grid. Start at the top-right, finish at the bottom-left. No wrong turns.",
+    "context": "Grid size: 8x8. x grows to the right and y grows downwards.\nStart: (7, 0). Flag: (0, 7)."
+  },
+  "m13": {
+    "kind": "rocket_flight",
+    "title": "Module 13: Escape Velocity",
+    "objective": "The graduation flight: leave the planet for good. 600km, one flawless launch sequence.",
+    "context": "Target altitude: 600 km. Each throttle(N) climbs N / 5 km."
+  },
+  "m2": {
+    "kind": "sql_terminal",
+    "title": "Module 2: Intro to SQL",
+    "objective": "Question a crime database with SELECT and WHERE until one suspect is left.",
+    "context": "Case: A valuable briefcase has disappeared from the Blue Note Lounge. A witness saw a man in a trench coat fleeing the scene. Investigate the crime scene, suspects, and interview transcripts to reveal the culprit.\n- Retrieve the crime-scene details and gather the key clue.\n- Identify the suspect matching the witness description.\n- Verify the suspect using the interview transcript.\nTable crime_scene: id (INTEGER), date (INTEGER), type (TEXT), description (TEXT), location (TEXT)\nTable suspects: id (INTEGER), name (TEXT), attire (TEXT), scar (TEXT)\nTable interviews: id (INTEGER), suspect_id (INTEGER), transcript (TEXT)"
+  },
+  "m6": {
+    "kind": "sql_terminal",
+    "title": "Module 6: Filtering 101",
+    "objective": "Filter the crime reports by place and date until one theft is left.",
+    "context": "Query goal: Show the description of the crime at 'West Hollywood Records' on 19830715.\nTable crime_scene: id (int), date (int), type (str), location (str), description (str)"
+  },
+  "m9": {
+    "kind": "sql_terminal",
+    "title": "Module 9: Sorting Secrets",
+    "objective": "Sort the marina sightings from latest to earliest to see who was there last.",
+    "context": "Query goal: Return all sightings, sorted by seen_at from latest to earliest.\nTable sightings: id (int), name (str), seen_at (int)"
+  },
+  "m12": {
+    "kind": "sql_terminal",
+    "title": "Module 12: Counting Heads",
+    "objective": "Ops needs a headcount. Aggregate the player table instead of eyeballing it.",
+    "context": "Query goal: Count how many players are registered on the platform.\nTable players: id (int), username (str), online (bool)"
+  },
+  "j2": {
+    "kind": "sql_terminal",
+    "title": "SQL Level 5: Filtering with WHERE",
+    "objective": "Filter records from database tables based on structured conditions.",
+    "context": "Query goal: List the names of all students whose grade is 'A'.\nTable students: id (int), name (str), grade (str)"
+  },
+  "j1": {
+    "kind": "java_grid",
+    "title": "Java Level 1: Variables & Method Calls",
+    "objective": "Navigate the grid using precise Java-like sequential method calls.",
+    "context": "Grid size: 5x5. x grows to the right and y grows downwards.\nStart: (0, 0). Flag: (3, 3)."
+  },
+  "j4": {
+    "kind": "java_grid",
+    "title": "Java Level 2: For Loops",
+    "objective": "Cross an 8x8 grid to the far corner using at most two move calls. Let for loops repeat them.",
+    "context": "Grid size: 8x8. x grows to the right and y grows downwards.\nStart: (0, 0). Flag: (7, 7).\nThe program may contain at most 2 move calls."
+  },
+  "j3": {
+    "kind": "rocket_flight",
+    "title": "Java Level 3: Space Object Control",
+    "objective": "Initiate systems and launch the spacecraft to 150km using object properties.",
+    "context": "Target altitude: 150 km. Each throttle(N) climbs N / 5 km."
+  },
+  "j5": {
+    "kind": "java_grid",
+    "title": "Java Level 4: While Loops",
+    "objective": "Walk each corridor until a wall blocks the way, using at most three move calls. Let while loops do the checking.",
+    "context": "Grid size: 8x8. x grows to the right and y grows downwards.\nStart: (0, 0). Flag: (7, 5).\nWalls at: (5, 0) (5, 1) (3, 1) (3, 2) (3, 3) (3, 4) (4, 6).\nThe program may contain at most 3 move calls.\nThe program has to use while."
+  },
+  "j6": {
+    "kind": "java_grid",
+    "title": "Java Level 5: If / Else",
+    "objective": "The staircase has uneven steps. Decide at every square whether to go right or down, using at most two move calls.",
+    "context": "Grid size: 8x8. x grows to the right and y grows downwards.\nStart: (0, 0). Flag: (7, 7).\nWalls at: (3, 0) (3, 1) (6, 2) (7, 3) (7, 4) (7, 5).\nThe program may contain at most 2 move calls.\nThe program has to use if."
+  },
+  "cyber-warmup": {
+    "kind": "cybersecurity_room",
+    "title": "Cyber Lab: Warmup Web Server",
+    "objective": "Explore a safe simulated server and capture your first flag.",
+    "context": "Topic: Ports are numbered doors\nScenario: A small company's fictional web server is misconfigured. Use only this scripted terminal to understand what a security tester would notice — no command leaves this app.\nTask 1: Scan target.thm. Which ports are open? Enter them separated by a comma.\nTask 2: Which service is running on port 21?\nTask 3: Use the safe FTP transcript to find and submit the flag."
+  },
+  "cyber-default-credentials": {
+    "kind": "cybersecurity_room",
+    "title": "Cyber Lab: Vulnerable Website",
+    "objective": "Explore a fake browser login and a safe SQL injection lesson.",
+    "context": "Topic: A login check must treat input as data\nScenario: A fictional company's admin login page does not sanitise its input. Use the one fixed training payload shown by the hints, then inspect the simulated admin page.\nTask 1: What does SQL stand for?\nTask 2: What is the shape of the fixed training input?\nTask 3: After the mock login succeeds, inspect the simulated page and submit its flag."
+  },
+  "cyber-spot-the-phish": {
+    "kind": "cybersecurity_room",
+    "title": "Cyber Lab: Spot the Phish",
+    "objective": "Inspect a fictional email and find its hidden warning signs.",
+    "context": "Topic: Phishing hides clues in plain sight\nScenario: A suspicious email has arrived in your fictional company inbox. Click the details that do not add up. Every other part is safe to inspect too."
+  },
+  "cyber-save-your-laptop": {
+    "kind": "cybersecurity_room",
+    "title": "Cyber Lab: Save Your Laptop",
+    "objective": "Contain a scripted malware incident before it harms the system.",
+    "context": "Topic: Contain an attack in the right order\nScenario: Critical Alert: Unauthorized system modifications detected. A fictional payload is active on this laptop. Use the available response tools to stop it before the integrity meter falls further."
+  },
+  "cyber-free-wifi-trap": {
+    "kind": "cybersecurity_room",
+    "title": "Cyber Lab: The Free WiFi Trap",
+    "objective": "Inspect a suspicious public-WiFi connection before signing in.",
+    "context": "Topic: Public WiFi is not automatically private\nScenario: At a local cafe, you joined Free_Cafe_WiFi and need to submit an assignment through your fictional university portal. Inspect the connection before entering any credentials."
+  },
+  "arduino-wokwi-starter": {
+    "kind": "arduino_simulator",
+    "title": "ESP32 Lab: HTTP API Request",
+    "objective": "Connect to Wokwi-GUEST and fetch live JSON from a public web API.",
+    "context": "Instruction: Run the simulation, then read the serial monitor under the board. If the first request fails, wait: the sketch tries again every 20 seconds.\nCheckpoint: Which HTTP response code does the serial monitor print?\nCheckpoint: What is the value of \"title\" in the JSON response?"
+  },
+  "arduino-blink-timing": {
+    "kind": "arduino_simulator",
+    "title": "Uno Lab: Blink Timing",
+    "objective": "Control an LED with digitalWrite() and work out its timing from two delays.",
+    "context": "Instruction: Copy the sketch into Wokwi, run it, and watch the LED marked L.\nSketch:\nconst int ON_MS = 250;\nconst int OFF_MS = 750;\nint blinks = 0;\n\nvoid setup() {\n  Serial.begin(9600);\n  pinMode(LED_BUILTIN, OUTPUT);\n}\n\nvoid loop() {\n  digitalWrite(LED_BUILTIN, HIGH);\n  delay(ON_MS);\n  digitalWrite(LED_BUILTIN, LOW);\n  delay(OFF_MS);\n\n  blinks++;\n  Serial.print(blinks);\n  Serial.print(\" blinks after \");\n  Serial.print(millis() / 1000);\n  Serial.println(\" s\");\n}\nCheckpoint: Run the sketch unchanged. How many seconds do 5 blinks take?\nCheckpoint: Make the LED blink twice a second, on for half of the time. Which value do ON_MS and OFF_MS both need?"
+  },
+  "arduino-integer-overflow": {
+    "kind": "arduino_simulator",
+    "title": "Uno Lab: The Shrinking Total",
+    "objective": "Add up a list of numbers on an Uno and find out why the answer is wrong.",
+    "context": "Instruction: Copy the sketch into Wokwi and run it. The code is right, yet the total is too small.\nSketch:\n// Adds every multiple of 7 below 1000.\nvoid setup() {\n  Serial.begin(9600);\n\n  int total = 0;\n  for (int n = 7; n < 1000; n += 7) {\n    total += n;\n  }\n\n  Serial.print(\"Total: \");\n  Serial.println(total);\n}\n\nvoid loop() {}\nCheckpoint: Which total does the serial monitor print?\nCheckpoint: Change the type of total from int to long and run it again. What is the real total?"
+  }
+}
