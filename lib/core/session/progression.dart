@@ -1,7 +1,7 @@
 /// League tiers in ascending order, each tagged with the inclusive XP floor a
 /// player crosses to enter it. Tier is derived purely from XP (see
 /// [Progression]) so it can never drift out of sync with a player's real
-/// score — the same stateless approach [Leaderboard] uses for rankings.
+/// score.
 enum LeagueTier {
   wood('Wood', 0),
   bronze('Bronze', 500),

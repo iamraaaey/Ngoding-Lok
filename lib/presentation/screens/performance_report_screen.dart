@@ -1,14 +1,15 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import '../../core/curriculum/curriculum.dart';
 import '../../core/curriculum/curriculum_module.dart';
 import '../../core/curriculum/language_track.dart';
+import '../../core/session/learning_stats.dart';
 import '../../core/session/module_performance.dart';
 import '../../core/session/progression.dart';
 import '../../core/session/user_session.dart';
+import '../../core/social/achievement.dart';
 import '../../core/social/performance_report_pdf.dart';
 import '../../data/repositories/user_repository.dart';
 import '../theme/landing_tokens.dart';
@@ -177,15 +178,6 @@ class _PerformanceReportScreenState extends State<PerformanceReportScreen> {
         MapEntry(module, _reportUser.modulePerformance[module.id]!),
   ];
 
-  double get _averageAccuracy {
-    final entries = _trackedModules;
-    if (entries.isEmpty) return 0;
-    return entries
-            .map((entry) => entry.value.accuracy.clamp(0.0, 1.0))
-            .reduce((a, b) => a + b) /
-        entries.length;
-  }
-
   double get _averageScoreRatio {
     final ratios = [
       for (final entry in _trackedModules)
@@ -196,7 +188,7 @@ class _PerformanceReportScreenState extends State<PerformanceReportScreen> {
     return ratios.reduce((a, b) => a + b) / ratios.length;
   }
 
-  int get _totalAttempts =>
+  int get _totalClears =>
       _trackedModules.fold(0, (total, entry) => total + entry.value.attempts);
 
   int? get _fastestMs {
@@ -226,8 +218,7 @@ class _PerformanceReportScreenState extends State<PerformanceReportScreen> {
       for (final entry in visibleEntries)
         _TrendPoint(
           title: entry.key.title,
-          accuracy: entry.value.accuracy.clamp(0.0, 1.0).toDouble(),
-          scoreRatio: entry.key.xpReward == 0
+          score: entry.key.xpReward == 0
               ? 0.0
               : (entry.value.score / entry.key.xpReward)
                     .clamp(0.0, 1.0)
@@ -244,8 +235,8 @@ class _PerformanceReportScreenState extends State<PerformanceReportScreen> {
     final total = Curriculum.modules.length;
     final completionRate = total == 0 ? 0.0 : completed / total;
     final tracked = _trackedModules.length;
-    final perfectRuns = _trackedModules
-        .where((entry) => entry.value.accuracy >= 0.9)
+    final topScores = _trackedModules
+        .where((entry) => entry.value.score >= entry.key.xpReward * 0.9)
         .length;
 
     return Scaffold(
@@ -292,28 +283,33 @@ class _PerformanceReportScreenState extends State<PerformanceReportScreen> {
                       _MetricData(
                         icon: Icons.gps_fixed,
                         color: LandingTokens.ember,
-                        value: '${(_averageAccuracy * 100).round()}%',
-                        label: 'AVERAGE ACCURACY',
-                        detail: '$tracked tracked clears',
+                        value: formatPercent(_averageScoreRatio),
+                        label: 'AVERAGE SCORE',
+                        detail: 'Share of the maximum',
                       ),
                       _MetricData(
                         icon: Icons.repeat,
                         color: const Color(0xFF9E9CFF),
-                        value: '$_totalAttempts',
-                        label: 'TOTAL ATTEMPTS',
-                        detail: '$perfectRuns high-confidence runs',
+                        value: '$_totalClears',
+                        label: 'TOTAL CLEARS',
+                        detail: '$topScores scored 90% or more',
                       ),
                       _MetricData(
                         icon: Icons.timer_outlined,
                         color: LandingTokens.circuit,
-                        value: _formatDuration(_fastestMs),
+                        value: formatDuration(_fastestMs),
                         label: 'FASTEST CLEAR',
                         detail: 'Best recorded execution',
                       ),
                     ],
                   ),
                   const SizedBox(height: 1),
-                  _PerformanceTrendPanel(points: _trendPoints, skin: skin),
+                  _LearningSection(
+                    stats: LearningStats.of(_reportUser),
+                    skin: skin,
+                  ),
+                  const SizedBox(height: 1),
+                  _ScoreTrendPanel(points: _trendPoints, skin: skin),
                   const SizedBox(height: 1),
                   LayoutBuilder(
                     builder: (context, constraints) {
@@ -727,7 +723,7 @@ class _MetricCard extends StatelessWidget {
               const SizedBox(height: 3),
               Text(
                 data.label,
-                style: LandingTokens.label(fontSize: 8.5, color: data.color),
+                style: LandingTokens.label(fontSize: 8.5, color: skin.sub),
               ),
               const SizedBox(height: 3),
               Text(
@@ -744,23 +740,124 @@ class _MetricCard extends StatelessWidget {
   );
 }
 
-class _TrendPoint {
-  final String title;
-  final double accuracy;
-  final double scoreRatio;
+/// What it took to clear levels for the first time, and how levels with hints
+/// compare to the ones without.
+class _LearningSection extends StatelessWidget {
+  final LearningStats stats;
+  final NoirSkin skin;
 
-  const _TrendPoint({
-    required this.title,
-    required this.accuracy,
-    required this.scoreRatio,
-  });
+  const _LearningSection({required this.stats, required this.skin});
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _MetricsGrid(
+        skin: skin,
+        metrics: [
+          _MetricData(
+            icon: Icons.task_alt,
+            color: LandingTokens.signal,
+            value: formatPercent(stats.completionRate),
+            label: 'COMPLETION RATE',
+            detail: '${stats.solvedCount} of ${stats.started.length} started',
+          ),
+          _MetricData(
+            icon: Icons.replay,
+            color: const Color(0xFF9E9CFF),
+            value: stats.averageRetries?.toStringAsFixed(1) ?? '--',
+            label: 'AVERAGE RETRIES',
+            detail: 'Failed runs per solved level',
+          ),
+          _MetricData(
+            icon: Icons.hourglass_bottom,
+            color: LandingTokens.circuit,
+            value: formatDuration(stats.medianSolveMs),
+            label: 'MEDIAN TIME TO SOLVE',
+            detail: 'Active time over all visits',
+          ),
+          _MetricData(
+            icon: Icons.psychology_outlined,
+            color: LandingTokens.ember,
+            value: formatPercent(stats.independentRate),
+            label: 'SOLVED WITHOUT HINTS',
+            detail:
+                '${stats.withoutHints.solvedCount} of '
+                '${stats.solvedCount} solved',
+          ),
+        ],
+      ),
+      const SizedBox(height: 1),
+      NoirPanel(
+        skin: skin,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _PanelTitle(
+              icon: Icons.lightbulb_outline,
+              title: 'HINTS COMPARED',
+              skin: skin,
+            ),
+            const SizedBox(height: 7),
+            Text(
+              'What it took to clear each level for the first time. Hints are '
+              'mostly used on levels that feel hard, so more time and retries '
+              'there are normal.',
+              style: LandingTokens.body(fontSize: 12, color: skin.sub),
+            ),
+            const SizedBox(height: 14),
+            _hintRow(
+              'With hints',
+              '${stats.aiHints} FROM THE AI TUTOR  //  '
+                  '${stats.lessonHints} FROM LESSONS',
+              stats.withHints,
+            ),
+            Divider(height: 18, color: skin.border),
+            _hintRow('Without hints', 'SOLVED ALONE', stats.withoutHints),
+            if (stats.untracked > 0) ...[
+              const SizedBox(height: 14),
+              Text(
+                'Not included: levels cleared before the app recorded these '
+                'numbers (${stats.untracked}).',
+                style: LandingTokens.body(fontSize: 12, color: skin.faint),
+              ),
+            ],
+          ],
+        ),
+      ),
+    ],
+  );
+
+  Widget _hintRow(String title, String subtitle, LearningStats group) =>
+      _LedgerRow(
+        title: title,
+        subtitle: subtitle,
+        skin: skin,
+        stats: {
+          'SOLVED': '${group.solvedCount}/${group.started.length}',
+          'RETRIES': group.averageRetries?.toStringAsFixed(1) ?? '--',
+          'TIME': formatDuration(group.medianSolveMs),
+        },
+      );
 }
 
-class _PerformanceTrendPanel extends StatelessWidget {
+class _TrendPoint {
+  final String title;
+
+  /// Share of the level's maximum.
+  final double score;
+
+  const _TrendPoint({required this.title, required this.score});
+
+  @override
+  String toString() => '$title, ${formatPercent(score)}';
+}
+
+class _ScoreTrendPanel extends StatelessWidget {
   final List<_TrendPoint> points;
   final NoirSkin skin;
 
-  const _PerformanceTrendPanel({required this.points, required this.skin});
+  const _ScoreTrendPanel({required this.points, required this.skin});
 
   @override
   Widget build(BuildContext context) => NoirPanel(
@@ -768,94 +865,114 @@ class _PerformanceTrendPanel extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _PanelTitle(
-          icon: Icons.show_chart_outlined,
-          title: 'PERFORMANCE TREND',
-          skin: skin,
-        ),
+        _PanelTitle(icon: Icons.bar_chart, title: 'SCORE TREND', skin: skin),
         const SizedBox(height: 6),
         Text(
           points.isEmpty
-              ? 'Complete a mission to start building your trend line.'
-              : 'Accuracy and score quality across your latest ${points.length} recorded clears.',
+              ? 'Complete a mission to start your trend.'
+              : 'Best score of the levels you cleared last, as a share of the '
+                    'maximum.',
           style: LandingTokens.body(fontSize: 12, color: skin.sub),
         ),
         const SizedBox(height: 16),
         if (points.isEmpty)
           _EmptyTrendState(skin: skin)
-        else
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final compact = constraints.maxWidth < 520;
-              final latest = points.last;
-              final accessibility = points
-                  .map(
-                    (point) =>
-                        '${point.title}: '
-                        '${(point.accuracy * 100).round()} percent accuracy, '
-                        '${(point.scoreRatio * 100).round()} percent score quality',
-                  )
-                  .join('. ');
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 14,
-                    runSpacing: 7,
+        else ...[
+          _ScoreChart(points: points, skin: skin),
+          const SizedBox(height: 10),
+          _TrendEndpoints(
+            first: '${points.first}',
+            last: '${points.last}',
+            skin: skin,
+          ),
+        ],
+      ],
+    ),
+  );
+}
+
+/// One column per level, on a scale from 0 to 100%.
+class _ScoreChart extends StatelessWidget {
+  static const double _tickHeight = 12;
+  static const double _axisWidth = 40;
+
+  final List<_TrendPoint> points;
+  final NoirSkin skin;
+
+  const _ScoreChart({required this.points, required this.skin});
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: 'Scores: ${points.join('. ')}',
+    excludeSemantics: true,
+    child: SizedBox(
+      height: 200,
+      child: Stack(
+        children: [
+          Column(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              for (final tick in const [1.0, 0.75, 0.5, 0.25, 0.0])
+                SizedBox(
+                  height: _tickHeight,
+                  child: Row(
                     children: [
-                      _TrendLegend(
-                        color: LandingTokens.ember,
-                        label: 'ACCURACY',
-                        skin: skin,
-                      ),
-                      _TrendLegend(
-                        color: LandingTokens.circuit,
-                        label: 'SCORE QUALITY',
-                        skin: skin,
-                        isBar: true,
-                      ),
-                      Text(
-                        'LATEST ${(latest.accuracy * 100).round()}%',
-                        style: LandingTokens.label(
-                          fontSize: 8,
-                          color: skin.faint,
+                      SizedBox(
+                        width: _axisWidth,
+                        child: Text(
+                          formatPercent(tick),
+                          style: LandingTokens.label(
+                            fontSize: 8,
+                            color: skin.faint,
+                          ),
                         ),
                       ),
+                      Expanded(child: Divider(height: 1, color: skin.border)),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  Semantics(
-                    container: true,
-                    label: 'Performance trend chart. $accessibility',
-                    child: RepaintBoundary(
-                      child: SizedBox(
-                        width: double.infinity,
-                        height: compact ? 190 : 240,
-                        child: CustomPaint(
-                          painter: _TrendGraphPainter(
-                            points: points,
-                            gridColor: skin.borderStrong,
-                            labelColor: skin.faint,
-                            accuracyColor: LandingTokens.ember,
-                            scoreColor: LandingTokens.circuit,
-                            textColor: skin.text,
+                ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              _axisWidth,
+              _tickHeight / 2,
+              0,
+              _tickHeight / 2,
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final point in points)
+                  Expanded(
+                    child: Tooltip(
+                      message: '$point',
+                      child: FractionallySizedBox(
+                        alignment: Alignment.bottomCenter,
+                        widthFactor: 0.6,
+                        heightFactor: point.score,
+                        child: Center(
+                          child: Container(
+                            constraints: const BoxConstraints(
+                              minWidth: 24,
+                              maxWidth: 24,
+                            ),
+                            decoration: const BoxDecoration(
+                              color: LandingTokens.ember,
+                              borderRadius: BorderRadius.vertical(
+                                top: Radius.circular(4),
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  _TrendEndpoints(
-                    first: points.first.title,
-                    last: latest.title,
-                    skin: skin,
-                    compact: compact,
-                  ),
-                ],
-              );
-            },
+              ],
+            ),
           ),
-      ],
+        ],
+      ),
     ),
   );
 }
@@ -889,67 +1006,26 @@ class _EmptyTrendState extends StatelessWidget {
   );
 }
 
-class _TrendLegend extends StatelessWidget {
-  final Color color;
-  final String label;
-  final NoirSkin skin;
-  final bool isBar;
-
-  const _TrendLegend({
-    required this.color,
-    required this.label,
-    required this.skin,
-    this.isBar = false,
-  });
-
-  @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Container(
-        width: isBar ? 11 : 18,
-        height: isBar ? 10 : 3,
-        decoration: BoxDecoration(
-          color: color,
-          borderRadius: BorderRadius.circular(1),
-        ),
-      ),
-      const SizedBox(width: 6),
-      Text(label, style: LandingTokens.label(fontSize: 8, color: skin.faint)),
-    ],
-  );
-}
-
 class _TrendEndpoints extends StatelessWidget {
   final String first;
   final String last;
   final NoirSkin skin;
-  final bool compact;
 
   const _TrendEndpoints({
     required this.first,
     required this.last,
     required this.skin,
-    required this.compact,
   });
 
   @override
-  Widget build(BuildContext context) {
-    final start = _EndpointText(label: 'EARLIEST', value: first, skin: skin);
-    final end = _EndpointText(label: 'LATEST', value: last, skin: skin);
-    return compact
-        ? Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [start, const SizedBox(height: 6), end],
-          )
-        : Row(
-            children: [
-              Expanded(child: start),
-              const SizedBox(width: 20),
-              Expanded(child: end),
-            ],
-          );
-  }
+  Widget build(BuildContext context) => Wrap(
+    spacing: 28,
+    runSpacing: 6,
+    children: [
+      _EndpointText(label: 'FIRST', value: first, skin: skin),
+      _EndpointText(label: 'LATEST', value: last, skin: skin),
+    ],
+  );
 }
 
 class _EndpointText extends StatelessWidget {
@@ -964,10 +1040,10 @@ class _EndpointText extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => RichText(
+  Widget build(BuildContext context) => Text.rich(
     maxLines: 1,
     overflow: TextOverflow.ellipsis,
-    text: TextSpan(
+    TextSpan(
       children: [
         TextSpan(
           text: '$label  ',
@@ -980,137 +1056,6 @@ class _EndpointText extends StatelessWidget {
       ],
     ),
   );
-}
-
-class _TrendGraphPainter extends CustomPainter {
-  final List<_TrendPoint> points;
-  final Color gridColor;
-  final Color labelColor;
-  final Color accuracyColor;
-  final Color scoreColor;
-  final Color textColor;
-
-  const _TrendGraphPainter({
-    required this.points,
-    required this.gridColor,
-    required this.labelColor,
-    required this.accuracyColor,
-    required this.scoreColor,
-    required this.textColor,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const left = 37.0;
-    const top = 10.0;
-    const right = 10.0;
-    const bottom = 27.0;
-    final plot = Rect.fromLTRB(
-      left,
-      top,
-      size.width - right,
-      size.height - bottom,
-    );
-    if (plot.width <= 0 || plot.height <= 0 || points.isEmpty) return;
-
-    final gridPaint = Paint()
-      ..color = gridColor
-      ..strokeWidth = 1;
-    for (var index = 0; index <= 4; index++) {
-      final value = index / 4;
-      final y = plot.bottom - plot.height * value;
-      canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), gridPaint);
-      _paintLabel(
-        canvas,
-        '${(value * 100).round()}%',
-        Offset(plot.left - 6, y - 5),
-        align: TextAlign.right,
-      );
-    }
-
-    final step = points.length == 1 ? 0.0 : plot.width / (points.length - 1);
-    final barWidth = math.max(
-      4.0,
-      math.min(18.0, plot.width / (points.length * 2.4)),
-    );
-    final pointOffsets = <Offset>[];
-    for (var index = 0; index < points.length; index++) {
-      final x = points.length == 1 ? plot.center.dx : plot.left + step * index;
-      final scoreY = plot.bottom - plot.height * points[index].scoreRatio;
-      final bar = RRect.fromRectAndRadius(
-        Rect.fromLTRB(x - barWidth / 2, scoreY, x + barWidth / 2, plot.bottom),
-        const Radius.circular(2),
-      );
-      canvas.drawRRect(
-        bar,
-        Paint()..color = scoreColor.withValues(alpha: 0.42),
-      );
-      pointOffsets.add(
-        Offset(x, plot.bottom - plot.height * points[index].accuracy),
-      );
-    }
-
-    final line = Path()..moveTo(pointOffsets.first.dx, pointOffsets.first.dy);
-    for (final offset in pointOffsets.skip(1)) {
-      line.lineTo(offset.dx, offset.dy);
-    }
-    canvas.drawPath(
-      line,
-      Paint()
-        ..color = accuracyColor
-        ..strokeWidth = 2.4
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round,
-    );
-    for (final offset in pointOffsets) {
-      canvas.drawCircle(offset, 4, Paint()..color = textColor);
-      canvas.drawCircle(offset, 2.3, Paint()..color = accuracyColor);
-    }
-
-    _paintLabel(canvas, 'FIRST', Offset(plot.left, plot.bottom + 8));
-    _paintLabel(
-      canvas,
-      'LATEST',
-      Offset(plot.right, plot.bottom + 8),
-      align: TextAlign.right,
-    );
-  }
-
-  void _paintLabel(
-    Canvas canvas,
-    String text,
-    Offset offset, {
-    TextAlign align = TextAlign.left,
-  }) {
-    final painter = TextPainter(
-      text: TextSpan(
-        text: text,
-        style: TextStyle(
-          color: labelColor,
-          fontSize: 8,
-          fontWeight: FontWeight.w600,
-          fontFamily: LandingTokens.monoFontFamily,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    final x = switch (align) {
-      TextAlign.right => offset.dx - painter.width,
-      TextAlign.center => offset.dx - painter.width / 2,
-      _ => offset.dx,
-    };
-    painter.paint(canvas, Offset(x, offset.dy));
-  }
-
-  @override
-  bool shouldRepaint(covariant _TrendGraphPainter oldDelegate) =>
-      oldDelegate.points != points ||
-      oldDelegate.gridColor != gridColor ||
-      oldDelegate.labelColor != labelColor ||
-      oldDelegate.accuracyColor != accuracyColor ||
-      oldDelegate.scoreColor != scoreColor ||
-      oldDelegate.textColor != textColor;
 }
 
 class _MomentumPanel extends StatelessWidget {
@@ -1147,7 +1092,7 @@ class _MomentumPanel extends StatelessWidget {
           ),
           const SizedBox(height: 15),
           _ProgressLine(
-            label: 'AVERAGE SCORE QUALITY',
+            label: 'AVERAGE SCORE',
             value: averageScoreRatio,
             valueLabel: '${(averageScoreRatio * 100).round()}%',
             color: LandingTokens.ember,
@@ -1168,7 +1113,7 @@ class _MomentumPanel extends StatelessWidget {
                     width: width,
                     child: _MiniStat(
                       label: 'CURRENT STREAK',
-                      value: '${user.streak} days',
+                      value: _count(user.streak, 'day'),
                       skin: skin,
                     ),
                   ),
@@ -1176,7 +1121,7 @@ class _MomentumPanel extends StatelessWidget {
                     width: width,
                     child: _MiniStat(
                       label: 'BEST STREAK',
-                      value: '${user.bestStreak} days',
+                      value: _count(user.bestStreak, 'day'),
                       skin: skin,
                     ),
                   ),
@@ -1219,44 +1164,50 @@ class _SignalPanel extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => NoirPanel(
-    skin: skin,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _PanelTitle(icon: Icons.radar, title: 'SIGNAL READOUT', skin: skin),
-        const SizedBox(height: 16),
-        _ReadoutRow(label: 'XP BANKED', value: '${user.xp} XP', skin: skin),
-        _ReadoutRow(
-          label: 'RECORDED CLEARS',
-          value: '$tracked modules',
-          skin: skin,
-        ),
-        _ReadoutRow(
-          label: 'FASTEST EXECUTION',
-          value: _formatDuration(fastestMs),
-          skin: skin,
-        ),
-        _ReadoutRow(
-          label: 'BADGES UNLOCKED',
-          value: '${user.badges.length}',
-          skin: skin,
-        ),
-        _ReadoutRow(
-          label: 'LAST ACTIVITY',
-          value: _formatDate(user.lastActivityDate),
-          skin: skin,
-        ),
-        const SizedBox(height: 14),
-        Text(
-          tracked == 0
-              ? 'Complete your first mission to populate the report.'
-              : 'Keep replaying cleared missions to improve score quality and pace.',
-          style: LandingTokens.body(fontSize: 12, color: skin.sub),
-        ),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) {
+    // The same list as on the profile.
+    final achievements = Achievements.forUser(user);
+    return NoirPanel(
+      skin: skin,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _PanelTitle(icon: Icons.radar, title: 'SIGNAL READOUT', skin: skin),
+          const SizedBox(height: 16),
+          _ReadoutRow(label: 'XP BANKED', value: '${user.xp} XP', skin: skin),
+          _ReadoutRow(
+            label: 'RECORDED CLEARS',
+            value: _count(tracked, 'module'),
+            skin: skin,
+          ),
+          _ReadoutRow(
+            label: 'FASTEST EXECUTION',
+            value: formatDuration(fastestMs),
+            skin: skin,
+          ),
+          _ReadoutRow(
+            label: 'ACHIEVEMENTS UNLOCKED',
+            value:
+                '${achievements.where((a) => a.unlocked).length} of '
+                '${achievements.length}',
+            skin: skin,
+          ),
+          _ReadoutRow(
+            label: 'LAST ACTIVITY',
+            value: _formatDate(user.lastActivityDate),
+            skin: skin,
+          ),
+          const SizedBox(height: 14),
+          Text(
+            tracked == 0
+                ? 'Complete your first mission to populate the report.'
+                : 'Replay cleared missions to improve your score and pace.',
+            style: LandingTokens.body(fontSize: 12, color: skin.sub),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _TrackPerformancePanel extends StatelessWidget {
@@ -1328,8 +1279,8 @@ class _TrackTile extends StatelessWidget {
         if (user.moduleScores[module.id] != null)
           (user.moduleScores[module.id]! / module.xpReward).clamp(0.0, 1.0),
     ];
-    final quality = scores.isEmpty
-        ? 0.0
+    final averageScore = scores.isEmpty
+        ? null
         : scores.reduce((a, b) => a + b) / scores.length;
     final color = _trackColor(track);
     return Container(
@@ -1374,7 +1325,7 @@ class _TrackTile extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'QUALITY ${(quality * 100).round()}%  //  ${modules.length} MISSIONS',
+            'SCORE ${formatPercent(averageScore)}  //  ${modules.length} MISSIONS',
             style: LandingTokens.label(fontSize: 8, color: skin.faint),
           ),
         ],
@@ -1407,7 +1358,7 @@ class _ModuleLedger extends StatelessWidget {
         ),
         const SizedBox(height: 7),
         Text(
-          'Most recent verified clears, with best score and execution data.',
+          'Most recent clears first, with the best score and time.',
           style: LandingTokens.body(fontSize: 12, color: skin.sub),
         ),
         const SizedBox(height: 14),
@@ -1457,74 +1408,81 @@ class _ModuleRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final performance = user.modulePerformance[module.id];
     final score = user.moduleScores[module.id] ?? performance?.score ?? 0;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final narrow = constraints.maxWidth < 560;
-        final identity = Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              module.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: skin.text,
-                fontWeight: FontWeight.w700,
-                fontSize: 13,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              '${module.track.shortLabel.toUpperCase()}  //  ${_formatDate(performance?.lastCompletedAt)}',
-              style: LandingTokens.label(fontSize: 8, color: skin.faint),
-            ),
-          ],
-        );
-        final statItems = [
-          _LedgerStat(
-            label: 'SCORE',
-            value: '$score/${module.xpReward}',
-            skin: skin,
-          ),
-          _LedgerStat(
-            label: 'TRIES',
-            value: '${performance?.attempts ?? 1}',
-            skin: skin,
-          ),
-          _LedgerStat(
-            label: 'TIME',
-            value: _formatDuration(performance?.executionMs),
-            skin: skin,
-          ),
-        ];
-        final wideStats = Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            statItems[0],
-            const SizedBox(width: 16),
-            statItems[1],
-            const SizedBox(width: 16),
-            statItems[2],
-          ],
-        );
-        return narrow
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  identity,
-                  const SizedBox(height: 10),
-                  Wrap(spacing: 20, runSpacing: 8, children: statItems),
-                ],
-              )
-            : Row(
-                children: [
-                  Expanded(child: identity),
-                  wideStats,
-                ],
-              );
+    final activity = user.moduleActivity[module.id];
+    return _LedgerRow(
+      title: module.title,
+      subtitle:
+          '${module.track.shortLabel.toUpperCase()}  //  '
+          '${_formatDate(performance?.lastCompletedAt)}',
+      skin: skin,
+      stats: {
+        'SCORE': '$score/${module.xpReward}',
+        'RETRIES': '${activity?.failedRuns ?? '--'}',
+        'HINTS': '${activity?.hints ?? '--'}',
+        'TIME': formatDuration(performance?.executionMs),
       },
     );
   }
+}
+
+/// A name with its numbers beside it, or below it on a narrow screen.
+class _LedgerRow extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final Map<String, String> stats;
+  final NoirSkin skin;
+
+  const _LedgerRow({
+    required this.title,
+    required this.subtitle,
+    required this.stats,
+    required this.skin,
+  });
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final identity = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: skin.text,
+              fontWeight: FontWeight.w700,
+              fontSize: 13,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            subtitle,
+            style: LandingTokens.label(fontSize: 8, color: skin.faint),
+          ),
+        ],
+      );
+      final numbers = Wrap(
+        spacing: 20,
+        runSpacing: 8,
+        children: [
+          for (final MapEntry(:key, :value) in stats.entries)
+            _LedgerStat(label: key, value: value, skin: skin),
+        ],
+      );
+      return constraints.maxWidth < 560
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [identity, const SizedBox(height: 10), numbers],
+            )
+          : Row(
+              children: [
+                Expanded(child: identity),
+                numbers,
+              ],
+            );
+    },
+  );
 }
 
 class _PanelTitle extends StatelessWidget {
@@ -1711,11 +1669,8 @@ Color _trackColor(LanguageTrack track) => switch (track) {
   LanguageTrack.arduino => LandingTokens.ember,
 };
 
-String _formatDuration(int? milliseconds) {
-  if (milliseconds == null || milliseconds <= 0) return '--';
-  if (milliseconds < 1000) return '${milliseconds}ms';
-  return '${(milliseconds / 1000).toStringAsFixed(1)}s';
-}
+String _count(int count, String unit) =>
+    count == 1 ? '1 $unit' : '$count ${unit}s';
 
 String _formatDate(Object? raw) {
   DateTime? date;

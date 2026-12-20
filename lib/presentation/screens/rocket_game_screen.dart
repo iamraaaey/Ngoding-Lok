@@ -3,9 +3,9 @@ import '../../core/curriculum/curriculum_module.dart';
 import '../../core/curriculum/module_config.dart';
 import '../../core/interpreter/rocket_lexer.dart';
 import '../../core/interpreter/rocket_parser.dart';
-import '../../core/session/hint_service.dart';
+import '../../core/session/api_service.dart';
+import '../../core/session/level_session.dart';
 import '../../core/state/rocket_state.dart';
-import '../../core/timer/game_timer_controller.dart';
 import '../theme/landing_tokens.dart';
 import '../widgets/altitude_gauge.dart';
 import '../widgets/code_editor.dart';
@@ -18,24 +18,13 @@ import '../widgets/landing/landing_surface.dart';
 /// steps through the resulting [RocketStep] queue against [RocketState],
 /// mirroring [GridGameScreen]'s execution-loop shape.
 class RocketGameScreen extends StatefulWidget {
-  final CurriculumModule module;
-  final void Function({
-    required VoidCallback onGranted,
-    VoidCallback? onCancelled,
-  })
-  onRequestHintAd;
-  final Future<void> Function({
-    required int linesUsed,
-    required int executionMs,
-    String? sourceCode,
-  })
-  onWin;
+  final LevelSession session;
+  final WinCallback onWin;
   final VoidCallback onBack;
 
   const RocketGameScreen({
     super.key,
-    required this.module,
-    required this.onRequestHintAd,
+    required this.session,
     required this.onWin,
     required this.onBack,
   });
@@ -45,140 +34,87 @@ class RocketGameScreen extends StatefulWidget {
 }
 
 class _RocketGameScreenState extends State<RocketGameScreen> {
+  late final CurriculumModule _module = widget.session.module;
   late final TextEditingController _codeController = TextEditingController(
-    text: widget.module.initialCode,
+    text: _module.initialCode,
   );
-  final RocketLexer _lexer = RocketLexer();
   final List<String> _consoleLogs = [];
-  final GameTimerController _timerController = GameTimerController();
-  final HintService _hintService = HintService();
 
-  late RocketState _state;
+  late RocketState _state = RocketState(
+    targetAltitude: (_module.config as RocketFlightConfig).targetAltitude,
+  );
   bool _isSyncing = false;
-  bool _hasHint = false;
-  bool _isFetchingHint = false;
-  String? _dynamicHintMessage;
-
-  @override
-  void initState() {
-    super.initState();
-    final config = widget.module.config as RocketFlightConfig;
-    _state = RocketState(targetAltitude: config.targetAltitude);
-    _timerController.start();
-  }
 
   @override
   void dispose() {
     _codeController.dispose();
-    _timerController.dispose();
     super.dispose();
-  }
-
-  void _log(String message) => setState(() => _consoleLogs.add(message));
-
-  void _onGetHint() {
-    _timerController.stop();
-    widget.onRequestHintAd(
-      onGranted: () {
-        setState(() {
-          _hasHint = true;
-          _isFetchingHint = true;
-        });
-        _timerController.start();
-        _loadDynamicHint();
-      },
-      onCancelled: () => _timerController.start(),
-    );
-  }
-
-  Future<void> _loadDynamicHint() async {
-    final config = widget.module.config as RocketFlightConfig;
-    final result = await _hintService.fetchSocraticHint(
-      moduleType: 'rocket_flight',
-      moduleId: widget.module.id,
-      moduleTitle: widget.module.title,
-      levelObjective: widget.module.description,
-      moduleContext: 'Target altitude: ${config.targetAltitude}km.',
-      currentCode: _codeController.text,
-    );
-    if (!mounted) return;
-    setState(() {
-      _dynamicHintMessage = result?.hintMessage;
-      _isFetchingHint = false;
-    });
   }
 
   Future<void> _executeCode() async {
     if (_state.isExecuting) return;
 
+    final source = _codeController.text;
+    final steps = RocketParser(
+      targetAltitude: _state.targetAltitude,
+    ).run(RocketLexer().tokenize(source));
     setState(() {
-      _consoleLogs.clear();
+      _consoleLogs
+        ..clear()
+        ..add('Initiating Launch Sequence...');
       _state = _state.reset().copyWith(isExecuting: true);
     });
-    _log('Initiating Launch Sequence...');
-
-    final tokens = _lexer.tokenize(_codeController.text);
-    final parser = RocketParser(targetAltitude: _state.targetAltitude);
-    final steps = parser.run(tokens);
 
     for (final step in steps) {
       setState(() => _state = _state.copyWith(activeLineIndex: step.line - 1));
-      await Future.delayed(const Duration(milliseconds: 500));
-
-      switch (step.result) {
-        case RocketResultType.preflightOk:
-          setState(() => _state = _state.copyWith(preflightDone: true));
-          _log('Preflight checks passed.');
-          break;
-        case RocketResultType.engineStarted:
-          setState(() => _state = _state.copyWith(engineStarted: true));
-          _log('Main engines ignited.');
-          break;
-        case RocketResultType.throttled:
-          setState(() => _state = _state.copyWith(altitude: step.altitude));
-          _log('Line ${step.line}: Thrust applied. Altitude ${step.altitude}m');
-          break;
-        case RocketResultType.exploded:
-          setState(
-            () => _state = _state.copyWith(
-              exploded: true,
-              altitude: step.altitude,
-            ),
-          );
-          _log('CATASTROPHIC FAILURE: ${step.detail}');
-          break;
-        case RocketResultType.invalidThrottle:
-        case RocketResultType.syntaxError:
-          _log('Line ${step.line}: Error - ${step.detail}');
-          break;
-        case RocketResultType.goalReached:
-          setState(
-            () => _state = _state.copyWith(
-              altitude: step.altitude,
-              goalReached: true,
-            ),
-          );
-          _log('ORBIT REACHED. Mission Success!');
-          break;
-      }
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (!mounted) return;
+      setState(() => _show(step));
     }
 
-    setState(
-      () => _state = _state.copyWith(isExecuting: false, activeLineIndex: -1),
+    final solved = _state.goalReached;
+    setState(() {
+      if (!solved && _state.engineStarted) {
+        _consoleLogs.add(
+          'Altitude ${_state.altitude}m of ${_state.targetAltitude}m.',
+        );
+      }
+      _state = _state.copyWith(isExecuting: false, activeLineIndex: -1);
+      _isSyncing = solved;
+    });
+    if (!solved) {
+      widget.session.recordFailedRun();
+      return;
+    }
+    await widget.onWin(
+      linesUsed: ApiService.countLines(source),
+      executionMs: widget.session.elapsedMs,
+      sourceCode: source,
     );
+  }
 
-    if (_state.goalReached) {
-      _timerController.stop();
-      setState(() => _isSyncing = true);
-      final validLines = _codeController.text
-          .split('\n')
-          .where((l) => l.trim().isNotEmpty)
-          .length;
-      await widget.onWin(
-        linesUsed: validLines,
-        executionMs: _timerController.elapsedSeconds.value * 1000,
-        sourceCode: _codeController.text,
-      );
+  void _show(RocketStep step) {
+    switch (step.result) {
+      case RocketResultType.preflightOk:
+        _state = _state.copyWith(preflightDone: true);
+        _consoleLogs.add('Preflight checks passed.');
+      case RocketResultType.engineStarted:
+        _state = _state.copyWith(engineStarted: true);
+        _consoleLogs.add('Main engines ignited.');
+      case RocketResultType.throttled:
+        _state = _state.copyWith(altitude: step.altitude);
+        _consoleLogs.add(
+          'Line ${step.line}: Thrust applied. Altitude ${step.altitude}m',
+        );
+      case RocketResultType.exploded:
+        _state = _state.copyWith(exploded: true, altitude: step.altitude);
+        _consoleLogs.add('CATASTROPHIC FAILURE: ${step.detail}');
+      case RocketResultType.invalidThrottle:
+      case RocketResultType.syntaxError:
+        _consoleLogs.add('Line ${step.line}: Error - ${step.detail}');
+      case RocketResultType.goalReached:
+        _state = _state.copyWith(altitude: step.altitude, goalReached: true);
+        _consoleLogs.add('ORBIT REACHED. Mission Success!');
     }
   }
 
@@ -194,21 +130,16 @@ class _RocketGameScreenState extends State<RocketGameScreen> {
             child: Column(
               children: [
                 GameHeader(
-                  title: widget.module.title,
+                  title: _module.title,
                   icon: Icons.rocket_launch,
-                  timerController: _timerController,
-                  hasHint: _hasHint,
+                  session: widget.session,
+                  currentWork: () => _codeController.text,
                   isExecuting: _state.isExecuting,
                   isSyncing: _isSyncing,
                   onBack: widget.onBack,
-                  onGetHint: _hasHint ? null : _onGetHint,
                   onRun: _executeCode,
                 ),
-                if (_hasHint)
-                  HintBanner(
-                    hint: _dynamicHintMessage ?? widget.module.hint,
-                    isLoading: _isFetchingHint,
-                  ),
+                HintBanner(session: widget.session),
                 Padding(
                   padding: const EdgeInsets.all(12),
                   child: AltitudeGauge(state: _state),

@@ -20,13 +20,13 @@ class HintService {
 
   HintService({http.Client? client}) : _client = client ?? http.Client();
 
+  /// Asks for the next hint. The function looks the level up by [moduleId],
+  /// and makes each hint more focused than the [previousHints].
   Future<SocraticHint?> fetchSocraticHint({
-    required String moduleType,
-    required String levelObjective,
+    required String moduleId,
     required String currentCode,
-    String? moduleId,
-    String? moduleTitle,
-    String? moduleContext,
+    int attemptCount = 0,
+    List<String> previousHints = const [],
   }) async {
     try {
       final headers = await _requestHeaders();
@@ -35,15 +35,14 @@ class HintService {
             Uri.parse(hintEndpointUrl),
             headers: headers,
             body: jsonEncode({
-              'moduleType': moduleType,
-              'moduleId': ?moduleId,
-              'moduleTitle': ?moduleTitle,
-              'moduleContext': ?moduleContext,
-              'levelObjective': levelObjective,
+              'moduleId': moduleId,
               'currentCode': currentCode,
+              'attemptCount': attemptCount,
+              'previousHints': previousHints,
             }),
           )
-          .timeout(const Duration(seconds: 15));
+          // The function may need two model calls of up to 10 seconds each.
+          .timeout(const Duration(seconds: 25));
 
       if (response.statusCode != 200) return null;
 

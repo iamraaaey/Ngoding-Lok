@@ -1,4 +1,5 @@
 import '../curriculum/curriculum.dart';
+import '../curriculum/language_track.dart';
 import '../curriculum/module_type.dart';
 import '../session/user_session.dart';
 
@@ -51,11 +52,10 @@ class Achievements {
       return trackModules.every((m) => done.contains(m.id));
     });
     final anyCyberQuestCleared = Curriculum.modules.any(
-      (m) =>
-          m.track.label.toLowerCase().contains('cyber') && done.contains(m.id),
+      (m) => m.track == LanguageTrack.cybersecurity && done.contains(m.id),
     );
     final anyJavaQuestCleared = Curriculum.modules.any(
-      (m) => m.track.label.toLowerCase() == 'java' && done.contains(m.id),
+      (m) => m.track == LanguageTrack.java && done.contains(m.id),
     );
 
     final codeTrackModules = Curriculum.modules.where((m) =>

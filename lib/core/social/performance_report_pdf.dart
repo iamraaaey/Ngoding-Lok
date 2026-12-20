@@ -5,6 +5,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../curriculum/curriculum.dart';
 import '../curriculum/curriculum_module.dart';
+import '../session/learning_stats.dart';
 import '../session/module_performance.dart';
 import '../session/user_session.dart';
 import 'pdf_downloader.dart';
@@ -45,12 +46,13 @@ class PerformanceReportPdf {
     final completionRate = totalModules == 0
         ? 0.0
         : completed.length / totalModules;
-    final averageAccuracy = _averageAccuracy(tracked);
-    final totalAttempts = tracked.fold<int>(
+    final averageScore = _averageScore(tracked);
+    final totalClears = tracked.fold<int>(
       0,
       (total, entry) => total + entry.value.attempts,
     );
     final fastest = _fastestMilliseconds(tracked);
+    final stats = LearningStats.of(user);
     final document = pw.Document(
       title: 'Performance report - ${user.displayName}',
       author: 'Ngoding Lok',
@@ -72,15 +74,7 @@ class PerformanceReportPdf {
         build: (context) => [
           _header(user),
           pw.SizedBox(height: 20),
-          pw.Text(
-            'LEARNING SNAPSHOT',
-            style: pw.TextStyle(
-              color: _ember,
-              fontSize: 9,
-              fontWeight: pw.FontWeight.bold,
-              letterSpacing: 1.4,
-            ),
-          ),
+          _sectionTitle('LEARNING SNAPSHOT'),
           pw.SizedBox(height: 8),
           pw.Wrap(
             spacing: 8,
@@ -93,35 +87,75 @@ class PerformanceReportPdf {
                 accent: _signal,
               ),
               _metric(
-                label: 'AVERAGE ACCURACY',
-                value: '${(averageAccuracy * 100).round()}%',
-                detail: '${tracked.length} tracked clears',
+                label: 'AVERAGE SCORE',
+                value: formatPercent(averageScore),
+                detail: 'Share of the maximum',
                 accent: _ember,
               ),
               _metric(
-                label: 'TOTAL ATTEMPTS',
-                value: '$totalAttempts',
+                label: 'TOTAL CLEARS',
+                value: '$totalClears',
                 detail: '${user.streak}-day current streak',
                 accent: _circuit,
               ),
               _metric(
                 label: 'FASTEST CLEAR',
-                value: _formatDuration(fastest),
+                value: formatDuration(fastest),
                 detail: 'Best recorded execution',
                 accent: _signal,
               ),
             ],
           ),
           pw.SizedBox(height: 24),
-          pw.Text(
-            'MODULE PERFORMANCE',
-            style: pw.TextStyle(
-              color: _ember,
-              fontSize: 9,
-              fontWeight: pw.FontWeight.bold,
-              letterSpacing: 1.4,
-            ),
+          _sectionTitle('LEARNING ANALYTICS'),
+          pw.SizedBox(height: 8),
+          pw.Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _metric(
+                label: 'COMPLETION RATE',
+                value: formatPercent(stats.completionRate),
+                detail:
+                    '${stats.solvedCount} of ${stats.started.length} started',
+                accent: _signal,
+              ),
+              _metric(
+                label: 'AVERAGE RETRIES',
+                value: stats.averageRetries?.toStringAsFixed(1) ?? '--',
+                detail: 'Failed runs per solved level',
+                accent: _ember,
+              ),
+              _metric(
+                label: 'MEDIAN TIME TO SOLVE',
+                value: formatDuration(stats.medianSolveMs),
+                detail: 'Active time over all visits',
+                accent: _circuit,
+              ),
+              _metric(
+                label: 'SOLVED WITHOUT HINTS',
+                value: formatPercent(stats.independentRate),
+                detail:
+                    '${stats.withoutHints.solvedCount} of '
+                    '${stats.solvedCount} solved',
+                accent: _signal,
+              ),
+            ],
           ),
+          pw.SizedBox(height: 8),
+          _hintTable(stats),
+          pw.SizedBox(height: 6),
+          pw.Text(
+            'What it took to clear each level for the first time. Hints are '
+            'mostly used on levels that feel hard, so more time and retries '
+            'there are normal.'
+            '${stats.untracked == 0 ? '' : ' Not included: levels cleared '
+                      'before the app recorded these numbers '
+                      '(${stats.untracked}).'}',
+            style: const pw.TextStyle(color: _muted, fontSize: 8.5),
+          ),
+          pw.SizedBox(height: 24),
+          _sectionTitle('MODULE PERFORMANCE'),
           pw.SizedBox(height: 8),
           if (completed.isEmpty)
             pw.Container(
@@ -162,6 +196,16 @@ class PerformanceReportPdf {
     final bytes = await build(user);
     return downloadPdfBytes(bytes: bytes, filename: filenameFor(user));
   }
+
+  static pw.Widget _sectionTitle(String title) => pw.Text(
+    title,
+    style: pw.TextStyle(
+      color: _ember,
+      fontSize: 9,
+      fontWeight: pw.FontWeight.bold,
+      letterSpacing: 1.4,
+    ),
+  );
 
   static pw.Widget _header(UserSession user) => pw.Container(
     width: double.infinity,
@@ -243,6 +287,31 @@ class PerformanceReportPdf {
     ),
   );
 
+  static pw.Widget _hintTable(LearningStats stats) => pw.Table(
+    border: pw.TableBorder.all(color: _line, width: 0.5),
+    columnWidths: const {0: pw.FlexColumnWidth(2)},
+    children: [
+      _tableRow(const [
+        'Levels',
+        'Started',
+        'Solved',
+        'Average retries',
+        'Median time',
+      ], header: true),
+      for (final (label, group) in [
+        ('With hints', stats.withHints),
+        ('Without hints', stats.withoutHints),
+      ])
+        _tableRow([
+          label,
+          '${group.started.length}',
+          '${group.solvedCount}',
+          group.averageRetries?.toStringAsFixed(1) ?? '--',
+          formatDuration(group.medianSolveMs),
+        ]),
+    ],
+  );
+
   static pw.Widget _moduleTable(
     List<CurriculumModule> modules,
     UserSession user,
@@ -252,15 +321,17 @@ class PerformanceReportPdf {
       0: pw.FlexColumnWidth(3.6),
       1: pw.FlexColumnWidth(1.15),
       2: pw.FlexColumnWidth(1.25),
-      3: pw.FlexColumnWidth(0.85),
-      4: pw.FlexColumnWidth(1.0),
+      3: pw.FlexColumnWidth(0.95),
+      4: pw.FlexColumnWidth(0.8),
+      5: pw.FlexColumnWidth(1.1),
     },
     children: [
       _tableRow(const [
         'Module',
         'Track',
         'Score',
-        'Tries',
+        'Retries',
+        'Hints',
         'Best time',
       ], header: true),
       for (final module in modules)
@@ -268,8 +339,9 @@ class PerformanceReportPdf {
           module.title,
           module.track.shortLabel.toUpperCase(),
           '${user.moduleScores[module.id] ?? user.modulePerformance[module.id]?.score ?? 0}/${module.xpReward}',
-          '${user.modulePerformance[module.id]?.attempts ?? 1}',
-          _formatDuration(user.modulePerformance[module.id]?.executionMs),
+          '${user.moduleActivity[module.id]?.failedRuns ?? '--'}',
+          '${user.moduleActivity[module.id]?.hints ?? '--'}',
+          formatDuration(user.modulePerformance[module.id]?.executionMs),
         ]),
     ],
   );
@@ -319,12 +391,12 @@ class PerformanceReportPdf {
         MapEntry(module, user.modulePerformance[module.id]!),
   ];
 
-  static double _averageAccuracy(
+  static double _averageScore(
     List<MapEntry<CurriculumModule, ModulePerformance>> entries,
   ) {
     if (entries.isEmpty) return 0;
     return entries
-            .map((entry) => entry.value.accuracy.clamp(0.0, 1.0))
+            .map((entry) => entry.value.score / entry.key.xpReward)
             .reduce((a, b) => a + b) /
         entries.length;
   }
@@ -337,12 +409,6 @@ class PerformanceReportPdf {
         if (entry.value.executionMs > 0) entry.value.executionMs,
     ]..sort();
     return times.isEmpty ? null : times.first;
-  }
-
-  static String _formatDuration(int? milliseconds) {
-    if (milliseconds == null || milliseconds <= 0) return '--';
-    if (milliseconds < 1000) return '${milliseconds}ms';
-    return '${(milliseconds / 1000).toStringAsFixed(1)}s';
   }
 
   static String _formatDateString(String? raw) {

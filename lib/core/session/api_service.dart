@@ -7,6 +7,10 @@ class LevelCompleteResult {
 /// the repository transaction in the app orchestrator so XP, streaks,
 /// achievements and Code Golf cannot race one another.
 class ApiService {
+  /// Lines of a solution that count towards its score.
+  static int countLines(String source) =>
+      source.split('\n').where((line) => line.trim().isNotEmpty).length;
+
   static Future<LevelCompleteResult> syncLevelComplete({
     required int baseXp,
     required int linesUsed,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/curriculum/curriculum_module.dart';
 import '../../core/curriculum/module_type.dart';
+import '../../core/curriculum/sql_case_catalog.dart';
 import '../theme/landing_tokens.dart';
 import 'landing/landing_button.dart';
 
@@ -86,8 +87,8 @@ class _ModuleCardState extends State<ModuleCard> {
             ),
             const SizedBox(height: 14),
             Text(
-              widget.module.title,
-              maxLines: 1,
+              widget.module.listTitle,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 color: LandingTokens.textPrimary,
@@ -97,7 +98,7 @@ class _ModuleCardState extends State<ModuleCard> {
             ),
             const SizedBox(height: 6),
             Text(
-              widget.module.description,
+              widget.module.listDescription,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: LandingTokens.body(fontSize: 12.5),

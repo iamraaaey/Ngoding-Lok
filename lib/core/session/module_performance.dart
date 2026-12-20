@@ -28,8 +28,8 @@ class ModulePerformance {
     'executionMs': executionMs,
     'accuracy': accuracy,
     'attempts': attempts,
-    'firstCompletedAt': firstCompletedAt?.toIso8601String(),
-    'lastCompletedAt': lastCompletedAt?.toIso8601String(),
+    'firstCompletedAt': firstCompletedAt?.toUtc().toIso8601String(),
+    'lastCompletedAt': lastCompletedAt?.toUtc().toIso8601String(),
   };
 
   factory ModulePerformance.fromMap(Object? raw) {
@@ -73,7 +73,7 @@ class ModulePerformance {
 
   static DateTime? _dateValue(Object? value) {
     if (value is DateTime) return value;
-    if (value is String) return DateTime.tryParse(value);
+    if (value is String) return DateTime.tryParse(value)?.toLocal();
     try {
       final converted = (value as dynamic).toDate();
       return converted is DateTime ? converted : null;

@@ -3,25 +3,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ngecode_juh/core/curriculum/curriculum.dart';
 import 'package:ngecode_juh/core/session/user_session.dart';
 import 'package:ngecode_juh/data/repositories/user_repository.dart';
-import 'package:ngecode_juh/presentation/screens/arduino_simulator_screen.dart';
 import 'package:ngecode_juh/presentation/screens/auth_screen.dart';
 import 'package:ngecode_juh/presentation/screens/code_golf_screen.dart';
 import 'package:ngecode_juh/presentation/screens/certificates_screen.dart';
-import 'package:ngecode_juh/presentation/screens/cybersecurity_room_screen.dart';
 import 'package:ngecode_juh/presentation/screens/dashboard_screen.dart';
 import 'package:ngecode_juh/presentation/screens/forgot_password_screen.dart';
 import 'package:ngecode_juh/presentation/screens/friends_screen.dart';
-import 'package:ngecode_juh/presentation/screens/grid_game_screen.dart';
 import 'package:ngecode_juh/presentation/screens/home_dashboard_screen.dart';
 import 'package:ngecode_juh/presentation/screens/league_map_screen.dart';
 import 'package:ngecode_juh/presentation/screens/landing_screen.dart';
+import 'package:ngecode_juh/presentation/screens/level_screen.dart';
 import 'package:ngecode_juh/presentation/screens/profile_screen.dart';
 import 'package:ngecode_juh/presentation/screens/performance_report_screen.dart';
-import 'package:ngecode_juh/presentation/screens/rocket_game_screen.dart';
 import 'package:ngecode_juh/presentation/screens/settings_screen.dart';
 import 'package:ngecode_juh/presentation/screens/signup_screen.dart';
 import 'package:ngecode_juh/presentation/screens/splash_screen.dart';
-import 'package:ngecode_juh/presentation/screens/sql_game_screen.dart';
 
 final _user = UserSession(email: 'detective@example.com', name: 'Detective');
 
@@ -37,7 +33,18 @@ Future<void> _pumpScreen(WidgetTester tester, Widget screen, Size size) async {
   );
 }
 
-Widget _game(Widget child) => child;
+/// One level of every type, hosted the way the app does it.
+Widget _level(String moduleId) => LevelScreen(
+  key: ValueKey(moduleId),
+  module: Curriculum.byId(moduleId),
+  user: _user,
+  unlockHint: ({required onGranted, required onCancelled}) {},
+  onWin: (_) async {},
+  onActivity: (_) {},
+  onRoomProgress: (_) {},
+  onBadgeAwarded: (_) {},
+  onBack: () {},
+);
 
 void main() {
   final sizes = <Size>[
@@ -98,7 +105,7 @@ void main() {
     ),
     'profile': () => ProfileScreen(
       user: _user,
-      onPurchaseStreakFreeze: () => false,
+      onPurchaseStreakFreeze: () async => '',
       onBack: () {},
     ),
     'friends': () => FriendsScreen(
@@ -123,46 +130,12 @@ void main() {
       onLogout: () {},
       onBack: () {},
     ),
-    'grid game': () => _game(
-      GridGameScreen(
-        module: Curriculum.byId('m1'),
-        onRequestHintAd: ({required onGranted, onCancelled}) {},
-        onWin:
-            ({required linesUsed, required executionMs, sourceCode}) async {},
-        onBack: () {},
-      ),
-    ),
-    'SQL game': () => _game(
-      SqlGameScreen(
-        module: Curriculum.byId('m2'),
-        onRequestHintAd: ({required onGranted, onCancelled}) {},
-        onWin:
-            ({required linesUsed, required executionMs, sourceCode}) async {},
-        onBack: () {},
-      ),
-    ),
-    'rocket game': () => _game(
-      RocketGameScreen(
-        module: Curriculum.byId('m3'),
-        onRequestHintAd: ({required onGranted, onCancelled}) {},
-        onWin:
-            ({required linesUsed, required executionMs, sourceCode}) async {},
-        onBack: () {},
-      ),
-    ),
-    'Arduino': () => ArduinoSimulatorScreen(
-      module: Curriculum.byId('arduino-wokwi-starter'),
-      onBack: () {},
-      onRequestHintAd: ({required onGranted, onCancelled}) {},
-    ),
-    'cybersecurity room': () => CybersecurityRoomScreen(
-      module: Curriculum.byId('cyber-warmup'),
-      onWin: ({required linesUsed, required executionMs, sourceCode}) async {},
-      onBack: () {},
-      onRequestHintAd: ({required onGranted, onCancelled}) {},
-      onProgressChanged: (_) {},
-      onBadgeAwarded: (_) {},
-    ),
+    'grid game': () => _level('m1'),
+    'Java grid game': () => _level('j6'),
+    'SQL game': () => _level('m2'),
+    'rocket game': () => _level('m3'),
+    'Arduino': () => _level('arduino-blink-timing'),
+    'cybersecurity room': () => _level('cyber-warmup'),
   };
 
   testWidgets('primary screens render at phone, tablet, and desktop widths', (
@@ -174,5 +147,13 @@ void main() {
         await _pumpScreen(tester, entry.value(), size);
       }
     }
+  });
+
+  testWidgets('mission cards fit large text', (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    await _pumpScreen(tester, screens['dashboard']!(), const Size(360, 800));
   });
 }

@@ -3,9 +3,11 @@ import 'language_track.dart';
 import 'module_config.dart';
 import 'module_type.dart';
 
-/// The fixed set of playable modules, mirroring the `CURRICULUM` array in
-/// the original prototype. Static/const — no persistence, matching the
-/// in-memory-only mock constraint of this port.
+/// The fixed set of playable modules.
+///
+/// `firestore.rules` and the hint function each hold a copy of parts of this
+/// list. After changing it, run `dart run tool/generate_module_catalogs.dart`;
+/// `test/module_catalogs_test.dart` fails while the copies are out of date.
 class Curriculum {
   static const List<CurriculumModule> modules = [
     CurriculumModule(
@@ -22,7 +24,126 @@ class Curriculum {
       config: ArduinoSimulatorConfig(
         projectUrl: 'https://wokwi.com/projects/377140251430773761',
         instruction:
-            'Edit the sketch on the left, then run the simulation and observe the virtual hardware on the right.',
+            'Run the simulation, then read the serial monitor under the board. If the first request fails, wait: the sketch tries again every 20 seconds.',
+        checkpoints: [
+          LabCheckpoint(
+            question: 'Which HTTP response code does the serial monitor print?',
+            answers: ['200', '200 OK'],
+            explanation: '200 means the server understood and answered.',
+          ),
+          LabCheckpoint(
+            question: 'What is the value of "title" in the JSON response?',
+            answers: ['delectus aut autem'],
+            explanation:
+                'You just read a field from a live web API on a microcontroller.',
+          ),
+        ],
+      ),
+      initialCode: '',
+    ),
+    CurriculumModule(
+      id: 'arduino-blink-timing',
+      type: ModuleType.arduinoSimulator,
+      track: LanguageTrack.arduino,
+      trackOrder: 2,
+      title: 'Uno Lab: Blink Timing',
+      description:
+          'Control an LED with digitalWrite() and work out its timing from two delays.',
+      xpReward: 250,
+      hint:
+          'One blink is the ON delay plus the OFF delay. Two blinks a second leaves 500 ms for each blink.',
+      config: ArduinoSimulatorConfig(
+        projectUrl: 'https://wokwi.com/projects/new/arduino-uno',
+        instruction:
+            'Copy the sketch into Wokwi, run it, and watch the LED marked L.',
+        starterSketch: '''
+const int ON_MS = 250;
+const int OFF_MS = 750;
+int blinks = 0;
+
+void setup() {
+  Serial.begin(9600);
+  pinMode(LED_BUILTIN, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(LED_BUILTIN, HIGH);
+  delay(ON_MS);
+  digitalWrite(LED_BUILTIN, LOW);
+  delay(OFF_MS);
+
+  blinks++;
+  Serial.print(blinks);
+  Serial.print(" blinks after ");
+  Serial.print(millis() / 1000);
+  Serial.println(" s");
+}
+''',
+        checkpoints: [
+          LabCheckpoint(
+            question:
+                'Run the sketch unchanged. How many seconds do 5 blinks take?',
+            answers: ['5', '5 s', '5 seconds', 'five'],
+            explanation: 'Each blink is 250 ms on plus 750 ms off: 1 second.',
+          ),
+          LabCheckpoint(
+            question:
+                'Make the LED blink twice a second, on for half of the time. '
+                'Which value do ON_MS and OFF_MS both need?',
+            answers: ['250', '250 ms'],
+            explanation:
+                'Half a second per blink, split evenly: a 50% duty cycle.',
+          ),
+        ],
+      ),
+      initialCode: '',
+    ),
+    CurriculumModule(
+      id: 'arduino-integer-overflow',
+      type: ModuleType.arduinoSimulator,
+      track: LanguageTrack.arduino,
+      trackOrder: 3,
+      title: 'Uno Lab: The Shrinking Total',
+      description:
+          'Add up a list of numbers on an Uno and find out why the answer is wrong.',
+      xpReward: 350,
+      hint:
+          'An int on the Uno is 16 bits wide, so it cannot hold more than 32767. Which type is wider?',
+      config: ArduinoSimulatorConfig(
+        projectUrl: 'https://wokwi.com/projects/new/arduino-uno',
+        instruction:
+            'Copy the sketch into Wokwi and run it. The code is right, yet the total is too small.',
+        starterSketch: '''
+// Adds every multiple of 7 below 1000.
+void setup() {
+  Serial.begin(9600);
+
+  int total = 0;
+  for (int n = 7; n < 1000; n += 7) {
+    total += n;
+  }
+
+  Serial.print("Total: ");
+  Serial.println(total);
+}
+
+void loop() {}
+''',
+        checkpoints: [
+          LabCheckpoint(
+            question: 'Which total does the serial monitor print?',
+            answers: ['5535'],
+            explanation:
+                'The sum passed 32767, the largest 16-bit int, and wrapped around.',
+          ),
+          LabCheckpoint(
+            question:
+                'Change the type of total from int to long and run it again. '
+                'What is the real total?',
+            answers: ['71071'],
+            explanation: 'A long is 32 bits wide on the Uno, so the sum fits.',
+          ),
+        ],
       ),
       initialCode: '',
     ),
@@ -47,7 +168,8 @@ class Curriculum {
       track: LanguageTrack.cybersecurity,
       trackOrder: 2,
       title: 'Cyber Lab: Vulnerable Website',
-      description: 'Explore a fake browser login and a safe SQL injection lesson.',
+      description:
+          'Explore a fake browser login and a safe SQL injection lesson.',
       xpReward: 375,
       hint: 'Use the browser mockup and its simulated Inspect panel.',
       config: CyberSecurityConfig(
@@ -61,7 +183,8 @@ class Curriculum {
       track: LanguageTrack.cybersecurity,
       trackOrder: 3,
       title: 'Cyber Lab: Spot the Phish',
-      description: 'Inspect a fictional email and find its hidden warning signs.',
+      description:
+          'Inspect a fictional email and find its hidden warning signs.',
       xpReward: 400,
       hint: 'Pause and inspect the sender, wording, and link destination.',
       config: CyberSecurityConfig(
@@ -75,9 +198,11 @@ class Curriculum {
       track: LanguageTrack.cybersecurity,
       trackOrder: 4,
       title: 'Cyber Lab: Save Your Laptop',
-      description: 'Contain a scripted malware incident before it harms the system.',
+      description:
+          'Contain a scripted malware incident before it harms the system.',
       xpReward: 500,
-      hint: 'Identify the rogue process, isolate its network path, then restore safely.',
+      hint:
+          'Identify the rogue process, isolate its network path, then restore safely.',
       config: CyberSecurityConfig(
         roomAsset: 'assets/rooms/save_your_laptop.json',
       ),
@@ -89,7 +214,8 @@ class Curriculum {
       track: LanguageTrack.cybersecurity,
       trackOrder: 5,
       title: 'Cyber Lab: The Free WiFi Trap',
-      description: 'Inspect a suspicious public-WiFi connection before signing in.',
+      description:
+          'Inspect a suspicious public-WiFi connection before signing in.',
       xpReward: 550,
       hint: 'Verify the URL and certificate before entering any credentials.',
       config: CyberSecurityConfig(
@@ -108,7 +234,7 @@ class Curriculum {
       hint:
           'Count the grid squares carefully. You need exactly 3 right moves and 3 down moves.',
       config: LogicGridConfig(targetX: 3, targetY: 3, gridSize: 5),
-      initialCode: 'move.right();\nmove.right();\n',
+      initialCode: 'move.right()\nmove.right()\n',
     ),
     CurriculumModule(
       id: 'm2',
@@ -116,17 +242,18 @@ class Curriculum {
       track: LanguageTrack.sql,
       trackOrder: 1,
       title: 'Module 2: Intro to SQL',
-      description: 'Query a database to extract sensitive information.',
+      description:
+          'Question a crime database with SELECT and WHERE until one suspect is left.',
       xpReward: 250,
       hint:
-          "The database uses 'admin' as the role. Ensure your WHERE clause targets role='admin'.",
+          'Read the crime scene first: SELECT * FROM crime_scene. The witness describes a coat and a scar, so which suspects match both?',
       config: SqlTerminalConfig(
         table: 'users',
         schema: ['id (int)', 'username (str)', 'role (str)', 'password (str)'],
         instruction: "Find the password for the 'admin' user.",
         requiredSubstrings: ['select', 'from users', 'where', "role='admin'"],
       ),
-      initialCode: "SELECT * \nFROM users \nWHERE role = 'user';",
+      initialCode: 'SELECT * \nFROM crime_scene;',
     ),
     CurriculumModule(
       id: 'm3',
@@ -140,7 +267,7 @@ class Curriculum {
       hint:
           'Always run sys.preflight() BEFORE engine.start(). Then set throttle(100) to gain altitude!',
       config: RocketFlightConfig(targetAltitude: 100),
-      initialCode: '// Construct your launch sequence here\n\n',
+      initialCode: '# Construct your launch sequence here\n\n',
     ),
     CurriculumModule(
       id: 'm4',
@@ -161,7 +288,7 @@ class Curriculum {
         gridSize: 5,
       ),
       initialCode:
-          '// New commands unlocked: move.left() and move.up()\nmove.left();\n',
+          '# New commands unlocked: move.left() and move.up()\nmove.left()\n',
     ),
     CurriculumModule(
       id: 'm5',
@@ -175,7 +302,7 @@ class Curriculum {
       hint:
           'The target sits at (6,6): six squares right and six squares down. Miscounting even one step strands you.',
       config: LogicGridConfig(targetX: 6, targetY: 6, gridSize: 7),
-      initialCode: 'move.right();\nmove.right();\nmove.right();\n',
+      initialCode: 'move.right()\nmove.right()\nmove.right()\n',
     ),
     CurriculumModule(
       id: 'm6',
@@ -184,23 +311,38 @@ class Curriculum {
       trackOrder: 2,
       title: 'Module 6: Filtering 101',
       description:
-          'Query the student records to list everyone with a perfect grade.',
+          'Filter the crime reports by place and date until one theft is left.',
       xpReward: 300,
       hint:
-          "SELECT the name column FROM students, and filter with WHERE grade='A' — written exactly like that, no spaces around the = sign.",
+          'The report has to match two things at once: the location and the date. Which keyword joins two conditions after WHERE?',
       config: SqlTerminalConfig(
-        table: 'students',
-        schema: ['id (int)', 'name (str)', 'score (int)', 'grade (str)'],
-        instruction: "List the names of all students whose grade is 'A'.",
-        requiredSubstrings: ['select', 'name', 'from students', "grade='a'"],
+        table: 'crime_scene',
+        schema: [
+          'id (int)',
+          'date (int)',
+          'type (str)',
+          'location (str)',
+          'description (str)',
+        ],
+        instruction:
+            "Show the description of the crime at 'West Hollywood Records' on 19830715.",
+        requiredSubstrings: [
+          'select',
+          'description',
+          'from crime_scene',
+          'where',
+          "location='west hollywood records'",
+          'and',
+          'date=19830715',
+        ],
         successLog: [
-          'Connecting to db://campus-records...',
-          'Query accepted. Scanning 1,204 student rows...',
-          "[3 ROWS RETURNED] 'Aina', 'Jonathan', 'Mei Ling' — grade: 'A'",
-          'Dean\'s list compiled. Module Complete!',
+          'Connecting to db://west-hollywood-reports...',
+          'Query accepted. Scanning 1,204 reports...',
+          "[1 ROW RETURNED] 'A prized vinyl record was stolen. A witness saw a man with a red bandana.'",
+          'Report found. Module Complete!',
         ],
       ),
-      initialCode: 'SELECT * \nFROM students;',
+      initialCode: 'SELECT * \nFROM crime_scene;',
     ),
     CurriculumModule(
       id: 'm7',
@@ -214,7 +356,7 @@ class Curriculum {
       hint:
           'Same drill: sys.preflight(), engine.start(), then stack throttle() calls. Each throttle(N) climbs N/5 km — reach 250.',
       config: RocketFlightConfig(targetAltitude: 250),
-      initialCode: '// Park the satellite at 250km\nsys.preflight();\n',
+      initialCode: '# Park the satellite at 250km\nsys.preflight()\n',
     ),
     CurriculumModule(
       id: 'm8',
@@ -234,7 +376,7 @@ class Curriculum {
         targetY: 0,
         gridSize: 6,
       ),
-      initialCode: '// You start mid-grid at (2,2)\n\n',
+      initialCode: '# You start mid-grid at (2,2)\n\n',
     ),
     CurriculumModule(
       id: 'm9',
@@ -243,23 +385,29 @@ class Curriculum {
       trackOrder: 3,
       title: 'Module 9: Sorting Secrets',
       description:
-          'The tournament board is a mess. Order the score table from best to worst.',
+          'Sort the marina sightings from latest to earliest to see who was there last.',
       xpReward: 450,
       hint:
-          'SELECT everything FROM scores, then add ORDER BY points DESC to rank from highest to lowest.',
+          'The latest sighting has the largest time. Which clause sorts rows, and which word puts the largest value first?',
       config: SqlTerminalConfig(
-        table: 'scores',
-        schema: ['player (str)', 'points (int)', 'season (int)'],
-        instruction: 'Return all rows sorted by points from highest to lowest.',
-        requiredSubstrings: ['select', 'from scores', 'order by', 'desc'],
+        table: 'sightings',
+        schema: ['id (int)', 'name (str)', 'seen_at (int)'],
+        instruction:
+            'Return all sightings, sorted by seen_at from latest to earliest.',
+        requiredSubstrings: [
+          'select',
+          'from sightings',
+          'order by seen_at',
+          'desc',
+        ],
         successLog: [
-          'Connecting to db://tournament-board...',
-          'Query accepted. Sorting 88 rows...',
-          "[TOP ROW] player: 'Alice_Hacker', points: 4500",
-          'Leaderboard rebuilt. Module Complete!',
+          'Connecting to db://coral-bay-marina...',
+          'Query accepted. Sorting 88 sightings...',
+          "[TOP ROW] name: 'Thomas Brown', seen_at: 198608140342",
+          'Prime suspect identified. Module Complete!',
         ],
       ),
-      initialCode: 'SELECT * \nFROM scores;',
+      initialCode: 'SELECT * \nFROM sightings;',
     ),
     CurriculumModule(
       id: 'm10',
@@ -273,7 +421,7 @@ class Curriculum {
       hint:
           'The sequence never changes — preflight, start, throttle. Bigger throttle values climb faster, but every line costs score.',
       config: RocketFlightConfig(targetAltitude: 400),
-      initialCode: '// Escape the gravity well: 400km\n\n',
+      initialCode: '# Escape the gravity well: 400km\n\n',
     ),
     CurriculumModule(
       id: 'm11',
@@ -293,7 +441,7 @@ class Curriculum {
         targetY: 7,
         gridSize: 8,
       ),
-      initialCode: '// The final navigation exam\n\n',
+      initialCode: '# The final navigation exam\n\n',
     ),
     CurriculumModule(
       id: 'm12',
@@ -332,7 +480,7 @@ class Curriculum {
       hint:
           'Everything you know in one script: sys.preflight(), engine.start(), then enough throttle() to bank 600km of altitude.',
       config: RocketFlightConfig(targetAltitude: 600),
-      initialCode: '// Final mission: 600km\n\n',
+      initialCode: '# Final mission: 600km\n\n',
     ),
     // Additional Java- and SQL-track modules.
     CurriculumModule(
@@ -364,7 +512,13 @@ class Curriculum {
         table: 'students',
         schema: ['id (int)', 'name (str)', 'grade (str)'],
         instruction: "List the names of all students whose grade is 'A'.",
-        requiredSubstrings: ['select', 'name', 'from students', "grade='a'"],
+        requiredSubstrings: [
+          'select',
+          'name',
+          'from students',
+          'where',
+          "grade='a'",
+        ],
         successLog: [
           'Database search complete.',
           '[3 ROWS RETURNED] grade: \'A\'',
@@ -376,15 +530,94 @@ class Curriculum {
       id: 'j3',
       type: ModuleType.rocketFlight,
       track: LanguageTrack.java,
-      trackOrder: 2,
+      trackOrder: 3,
       title: 'Java Level 3: Space Object Control',
       description:
           'Initiate systems and launch the spacecraft to 150km using object properties.',
       xpReward: 400,
       hint:
-          'First call sys.preflight(); and engine.start();, then add throttle(150); to reach altitude.',
+          'First call sys.preflight(); and engine.start();. Each throttle(N); climbs N/5 km, so work out what adds up to 150.',
       config: RocketFlightConfig(targetAltitude: 150),
       initialCode: 'sys.preflight();\nengine.start();\n',
+    ),
+    CurriculumModule(
+      id: 'j4',
+      type: ModuleType.logicGrid,
+      track: LanguageTrack.java,
+      trackOrder: 2,
+      title: 'Java Level 2: For Loops',
+      description:
+          'Cross an 8x8 grid to the far corner using at most two move calls. Let for loops repeat them.',
+      xpReward: 250,
+      hint:
+          'The flag is 7 right and 7 down. One for loop can count the moves to the right, and a second one the moves down.',
+      config: LogicGridConfig(
+        targetX: 7,
+        targetY: 7,
+        gridSize: 8,
+        maxMoveCalls: 2,
+      ),
+      initialCode: '''
+// Goal: (7,7). Use at most 2 move calls.
+for (int i = 0; i < 3; i++) {
+  move.right();
+}
+''',
+    ),
+    CurriculumModule(
+      id: 'j5',
+      type: ModuleType.logicGrid,
+      track: LanguageTrack.java,
+      trackOrder: 4,
+      title: 'Java Level 4: While Loops',
+      description:
+          'Walk each corridor until a wall blocks the way, using at most three move calls. Let while loops do the checking.',
+      xpReward: 450,
+      hint:
+          'Keep moving while the next square is free. When one while loop ends, the robot faces a wall: which way is open now?',
+      config: LogicGridConfig(
+        targetX: 7,
+        targetY: 5,
+        gridSize: 8,
+        walls: {(5, 0), (5, 1), (3, 1), (3, 2), (3, 3), (3, 4), (4, 6)},
+        maxMoveCalls: 3,
+        requiredKeyword: 'while',
+      ),
+      initialCode: '''
+// Goal: (7,5). Use at most 3 move calls.
+// Sensors: move.canGoRight(), canGoDown(), canGoLeft(), canGoUp()
+while (move.canGoRight()) {
+  move.right();
+}
+''',
+    ),
+    CurriculumModule(
+      id: 'j6',
+      type: ModuleType.logicGrid,
+      track: LanguageTrack.java,
+      trackOrder: 5,
+      title: 'Java Level 5: If / Else',
+      description:
+          'The staircase has uneven steps. Decide at every square whether to go right or down, using at most two move calls.',
+      xpReward: 500,
+      hint:
+          'Put one if/else inside a loop. If the way right is free, what should the robot do? And if it is not?',
+      config: LogicGridConfig(
+        targetX: 7,
+        targetY: 7,
+        gridSize: 8,
+        walls: {(3, 0), (3, 1), (6, 2), (7, 3), (7, 4), (7, 5)},
+        maxMoveCalls: 2,
+        requiredKeyword: 'if',
+      ),
+      initialCode: '''
+// Goal: (7,7). Use at most 2 move calls.
+for (int step = 0; step < 14; step++) {
+  if (move.canGoRight()) {
+    move.right();
+  }
+}
+''',
     ),
   ];
 
@@ -405,4 +638,12 @@ class Curriculum {
 
   static CurriculumModule byId(String id) =>
       modules.firstWhere((m) => m.id == id);
+
+  /// Like [byId], but null for an ID this version of the app does not know.
+  static CurriculumModule? tryById(String id) {
+    for (final module in modules) {
+      if (module.id == id) return module;
+    }
+    return null;
+  }
 }

@@ -48,12 +48,13 @@ const _effectiveDate = '6 July 2026';
 
 const _privacyPolicy = LegalDocument(
   title: 'Privacy Policy',
-  version: 'Version 1.0',
-  effectiveDate: _effectiveDate,
+  version: 'Version 1.1',
+  effectiveDate: '20 December 2026',
   summary:
       'We collect only what we need to save your learning progress and run '
-      'the app: your account email, your game stats, and, when you ask for a '
-      'hint, the code you are working on. We do not sell your data.',
+      'the app: your account email, your game and learning stats, and, when '
+      'you ask for a hint, the code you are working on. We do not sell your '
+      'data.',
   sections: [
     LegalSection('1. Who we are', [
       '$_appName ("the App", "we", "us") is a gamified, AI-assisted platform '
@@ -66,17 +67,26 @@ const _privacyPolicy = LegalDocument(
     ]),
     LegalSection('2. Information we collect', [
       'Account identity. When you create an account we store your email '
-          'address. If you sign in with Google, GitHub or LinkedIn, we also '
+          'address. If you sign in with Google or GitHub, we also '
           'receive your display name and profile picture URL from that '
           'provider so we can personalise your profile.',
       'Learning progress. We store the data that makes the game work: your '
           'total XP, which modules you have completed, your best efficiency '
           'score per module, your current day streak, and any Streak Freeze '
-          'tokens you own.',
-      'Hint interactions. When you tap "Get a hint", the code you have '
-          'written for that level, the level objective, and the module type '
+          'tokens you own. For each level we also store how often you opened '
+          'it, your failed runs, the hints you used and the time you spent, '
+          'until you solve it for the first time. Your performance report is '
+          'built from this.',
+      'What others can see. Signed-in learners can see your display name, '
+          'profile picture, XP, streak and number of cleared levels. Your Code '
+          'Golf results are public. Learners who cleared the same level can '
+          'also open your Code Golf solution. A certificate that you issue '
+          'shows your name and score to anyone who has its link.',
+      'Hint interactions. When you ask for a hint, the code you have written '
+          'for that level, the number of failed runs and your earlier hints '
           'are sent to our hint service so an AI model can generate Socratic '
-          'guidance. See section 5.',
+          'guidance. We keep the times of your recent hints to limit how many '
+          'you can get per hour. See section 5.',
       'Device preferences. Your theme (dark/light) and sound settings are '
           'stored locally on your device and are not sent to us.',
       'Technical data. Like most online services, our servers automatically '
@@ -91,8 +101,10 @@ const _privacyPolicy = LegalDocument(
       '• To generate personalised, AI-assisted hints when you request them.',
       '• To operate, secure, debug and improve the App.',
       '• To contact you about your account or important service changes.',
-      'We do not use your data for third-party advertising, and we do not '
-          'sell your personal data.',
+      'We do not sell your personal data, and we do not give your learning '
+          'data to advertisers. The rewarded ads that can unlock a hint come '
+          'from Google AdSense and Google AdMob, which may use cookies or an '
+          'advertising ID.',
     ]),
     LegalSection('4. Legal basis for processing', [
       'Where the PDPA or GDPR applies, we rely on: your consent (given when '
@@ -103,16 +115,16 @@ const _privacyPolicy = LegalDocument(
     ]),
     LegalSection('5. AI-assisted hints and third parties', [
       'To produce a hint, our hint service (a Firebase Cloud Function) sends '
-          'the code and level context described in section 2 to a third-party '
-          'large language model provider, which returns suggested guidance. '
+          'the code and level context described in section 2 to Google Gemini, '
+          'a large language model, which returns suggested guidance. '
           'We ask you to avoid entering real personal or sensitive information '
           'into the code editor, as anything you submit for a hint is processed '
           'for that purpose.',
       'We rely on the following categories of processors to run the App: '
-          'Google (Firebase hosting and Cloud Functions), the identity '
-          'providers you choose to sign in with (Google, GitHub, LinkedIn), '
-          'and our AI hint provider. Each processes data only to deliver its '
-          'part of the service.',
+          'Google (Firebase accounts, database, hosting and Cloud Functions, '
+          'Gemini for hints, and ads) and the identity providers you choose '
+          'to sign in with (Google, GitHub). Each processes data to deliver '
+          'its part of the service.',
     ]),
     LegalSection('6. Sharing and disclosure', [
       'We share personal data only with the processors listed in section 5, '

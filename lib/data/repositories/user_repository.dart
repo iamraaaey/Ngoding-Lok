@@ -1,22 +1,25 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
+
 import '../../core/curriculum/curriculum_module.dart';
 import '../../core/curriculum/language_track.dart';
 import '../../core/curriculum/module_type.dart';
-import '../../core/streaming/switch_latest.dart';
+import '../../core/cybersecurity/cyber_room.dart';
 import '../../core/session/leaderboard_entry.dart';
-import '../../core/session/module_performance.dart';
-import '../../core/social/code_golf.dart';
+import '../../core/session/module_activity.dart';
+import '../../core/session/user_session.dart';
 import '../../core/social/achievement.dart';
+import '../../core/social/code_golf.dart';
 import '../../core/social/friend.dart';
 import '../../core/social/referral_reconciliation.dart';
-import '../../core/session/user_session.dart';
+import '../../core/streaming/switch_latest.dart';
 import '../models/module_certificate.dart';
-import '../models/firestore_user.dart';
+
+typedef _Doc = DocumentSnapshot<Map<String, dynamic>>;
+typedef _Collection = CollectionReference<Map<String, dynamic>>;
 
 /// Thrown when a referral code cannot be redeemed safely.
 class ReferralException implements Exception {
@@ -39,256 +42,330 @@ class CertificateException implements Exception {
   String toString() => message;
 }
 
-/// Repository for Firestore user data operations. Handles syncing,
-/// fetching, and updating user data in Firestore.
+/// Reads and writes learner data in Firestore.
+///
+/// firestore.rules accepts one kind of change per write and checks that the
+/// numbers add up. So every method here sends only the fields it is about, and
+/// works out progress from the stored profile instead of the one on screen.
+///
+/// Transactions return what went wrong instead of throwing it: on the web, an
+/// exception thrown inside one arrives as a plain JavaScript error.
 class UserRepository {
+  /// The XP price of one Streak Freeze. firestore.rules checks the same price.
+  static const int streakFreezeCost = 200;
+
+  static const int _leaderboardSize = 50;
+
   final FirebaseFirestore? _firestore;
 
   UserRepository({FirebaseFirestore? firestore}) : _firestore = firestore;
 
-  // Firebase is optional for the local/demo session. Resolve it only when a
-  // repository method is actually called, so simply building the app does not
-  // crash before Firebase.initializeApp has completed.
+  // Resolved on first use, so that building the app does not crash when
+  // Firebase.initializeApp has failed.
   FirebaseFirestore get _database => _firestore ?? FirebaseFirestore.instance;
 
-  /// Collection reference for users
-  CollectionReference<Map<String, dynamic>> get _usersCollection =>
-      _database.collection('users');
+  _Collection get _users => _database.collection('users');
+  _Collection get _publicProfiles => _database.collection('publicProfiles');
+  _Collection get _referralCodes => _database.collection('referralCodes');
+  _Collection get _redemptions => _database.collection('referralRedemptions');
+  _Collection get _certificates => _database.collection('certificates');
+  _Collection get _golfEntries => _database.collection('codeGolfEntries');
+  _Collection get _golfSources => _database.collection('codeGolfSources');
 
-  CollectionReference<Map<String, dynamic>> get _referralCodesCollection =>
-      _database.collection('referralCodes');
+  // ---------------------------------------------------------------- profile
 
-  CollectionReference<Map<String, dynamic>> get _redemptionsCollection =>
-      _database.collection('referralRedemptions');
-
-  CollectionReference<Map<String, dynamic>> get _certificatesCollection =>
-      _database.collection('certificates');
-
-  CollectionReference<Map<String, dynamic>> get _codeGolfCollection =>
-      _database.collection('codeGolfEntries');
-
-  /// The referral code is deterministic, so it is available immediately for
-  /// a newly authenticated account and does not need a second invite-code
-  /// generation service.
-  String referralCodeForUid(String uid) {
-    final normalized = uid
-        .replaceAll(RegExp(r'[^A-Za-z0-9]'), '')
-        .toUpperCase();
-    final suffix = normalized.length > 8
-        ? normalized.substring(0, 8)
-        : normalized.padRight(8, 'X');
-    return 'NG$suffix';
+  Future<UserSession?> fetchUserFromFirestore(String uid) async {
+    final doc = await _users.doc(uid).get();
+    return doc.exists ? _sessionFrom(doc) : null;
   }
 
-  /// Save user session to Firestore (upsert)
-  Future<void> saveUserToFirestore(UserSession user, String uid) async {
-    try {
-      final session = user.referralCode == null
-          ? user.copyWith(referralCode: referralCodeForUid(uid))
-          : user;
-      final firestoreUser = FirestoreUser.fromUserSession(session, uid);
-      final userRef = _usersCollection.doc(uid);
+  Stream<UserSession?> streamUserFromFirestore(String uid) => _users
+      .doc(uid)
+      .snapshots()
+      .map((doc) => doc.exists ? _sessionFrom(doc) : null);
 
-      // Session saves can race a referral transaction (for example while a
-      // second tab is restoring its cached session). Preserve server-owned
-      // relationship state instead of allowing an older snapshot to erase a
-      // newly-created friend link or referral reward.
-      await _database.runTransaction((transaction) async {
-        final existing = await transaction.get(userRef);
-        final existingData = existing.data() ?? const <String, dynamic>{};
-        final data = firestoreUser.toFirestore();
-        data['friendIds'] = {
-          ..._stringList(existingData['friendIds']),
-          ...session.friendIds,
-        }.toList();
-        data['achievementIds'] = {
-          ..._stringList(existingData['achievementIds']),
-          ...session.achievementIds,
-        }.toList();
-        data['badges'] = {
-          ..._stringList(existingData['badges']),
-          ...session.badges,
-        }.toList();
-        data['completedModuleIds'] = {
-          ..._stringList(existingData['completedModuleIds']),
-          ...session.completedModuleIds,
-        }.toList();
-        data['referralRewardClaimed'] =
-            existingData['referralRewardClaimed'] == true ||
-            session.referralRewardClaimed;
-        data['referredBy'] = existingData['referredBy'] ?? session.referredBy;
-        if (existing.exists) {
-          // XP is awarded monotonically by the server transactions. A stale
-          // local save must never roll it back.
-          data['xp'] = math.max(_intValue(existingData['xp']), session.xp);
-          transaction.set(userRef, data, SetOptions(merge: true));
-        } else {
-          transaction.set(userRef, data);
-        }
+  /// Brings the account and this device together at sign-in: creates the
+  /// profile of a new learner, saves progress that was made while Firestore
+  /// could not be reached, and counts today as an active day.
+  Future<UserSession> syncUserSession(String uid, UserSession local) async {
+    final doc = await _users.doc(uid).get();
+    var account = doc.exists
+        ? _sessionFrom(doc)
+        : await _createProfile(uid, local);
+
+    for (final module in local.completionsMissingFrom(account)) {
+      final run = local.modulePerformance[module.id];
+      try {
+        account = await recordModuleCompletion(
+          uid: uid,
+          module: module,
+          score: local.moduleScores[module.id]!,
+          linesUsed: run?.linesUsed ?? 0,
+          executionMs: run?.executionMs ?? 0,
+          activity: local.moduleActivity[module.id],
+          solvedAt: run?.lastCompletedAt,
+        );
+      } catch (error) {
+        debugPrint('Could not save ${module.id} from this device: $error');
+      }
+    }
+    account = await recordActivity(uid);
+
+    final merged = account
+        .withUnsyncedProgress(local)
+        .copyWith(
+          email: local.email,
+          name: local.name,
+          photoUrl: local.photoUrl,
+          referralCode: referralCodeForUid(uid),
+        );
+    // Nothing on screen depends on these two, so signing in does not wait.
+    for (final write in [
+      _saveProfileChanges(uid, from: account, to: merged),
+      _publishReferralCode(uid),
+    ]) {
+      unawaited(
+        write.catchError((Object error) {
+          debugPrint('Profile update failed during sign-in: $error');
+        }),
+      );
+    }
+    return merged;
+  }
+
+  /// New accounts start from zero. Progress is only ever added step by step.
+  Future<UserSession> _createProfile(String uid, UserSession user) async {
+    final profile = UserSession(
+      email: user.email,
+      name: user.name,
+      photoUrl: user.photoUrl,
+      referralCode: referralCodeForUid(uid),
+    );
+    await _users.doc(uid).set({
+      ...profile.toJson(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    return profile;
+  }
+
+  Future<void> _saveProfileChanges(
+    String uid, {
+    required UserSession from,
+    required UserSession to,
+  }) async {
+    final newBadges = to.badges.toSet().difference(from.badges.toSet());
+    final changes = <String, Object?>{
+      if (to.email != from.email) 'email': to.email,
+      if (to.name != from.name) 'name': to.name,
+      if (to.photoUrl != from.photoUrl) 'photoUrl': to.photoUrl,
+      if (to.referralCode != from.referralCode) 'referralCode': to.referralCode,
+      if (newBadges.isNotEmpty)
+        'badges': FieldValue.arrayUnion(newBadges.toList()),
+      for (final MapEntry(:key, :value) in to.cyberRoomProgress.entries)
+        if (value.isAheadOf(from.cyberRoomProgress[key]))
+          'cyberRoomProgress.$key': value.toJson(),
+      for (final MapEntry(:key, :value) in to.moduleActivity.entries)
+        if (value.isAheadOf(from.moduleActivity[key]))
+          'moduleActivity.$key': value.toMap(),
+    };
+    if (changes.isNotEmpty) await _updateProfile(uid, changes);
+  }
+
+  Future<void> saveCyberRoomProgress(
+    String uid,
+    String moduleId,
+    CyberRoomProgress progress,
+  ) => _updateProfile(uid, {'cyberRoomProgress.$moduleId': progress.toJson()});
+
+  Future<void> saveModuleActivity(
+    String uid,
+    String moduleId,
+    ModuleActivity activity,
+  ) => _updateProfile(uid, {'moduleActivity.$moduleId': activity.toMap()});
+
+  Future<void> awardBadge(String uid, String badge) => _updateProfile(uid, {
+    'badges': FieldValue.arrayUnion([badge]),
+  });
+
+  Future<void> _updateProfile(String uid, Map<String, Object?> changes) =>
+      _users.doc(uid).update({
+        ...changes,
+        'updatedAt': FieldValue.serverTimestamp(),
       });
 
-      // This small public index lets a new user redeem a code without
-      // exposing the referrer's private progress fields.
-      final code = session.referralCode!;
-      await _referralCodesCollection.doc(code).set({
-        'ownerUid': uid,
-        'ownerName': session.displayName,
-        'ownerEmail': session.email,
+  /// The public part of a profile. firestore.rules compares the numbers with
+  /// the private profile.
+  static Map<String, Object?> publicFieldsOf(UserSession user) => {
+    'displayName': user.publicName,
+    'photoUrl': user.photoUrl?.startsWith('https://') ?? false
+        ? user.photoUrl
+        : null,
+    'xp': user.xp,
+    'streak': user.streak,
+    'completedCount': user.completedModuleIds.length,
+  };
+
+  /// Updates what friends and the leaderboard show of this learner.
+  Future<void> publishProfile(String uid, UserSession user) =>
+      _publicProfiles.doc(uid).set({
+        ...publicFieldsOf(user),
         'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-    } catch (e) {
-      debugPrint('Error saving user to Firestore: $e');
-      rethrow;
-    }
-  }
+      });
 
-  /// Fetch user data from Firestore
-  Future<UserSession?> fetchUserFromFirestore(String uid) async {
-    try {
-      final doc = await _usersCollection.doc(uid).get();
-      if (!doc.exists) return null;
+  // --------------------------------------------------------------- progress
 
-      final firestoreUser = FirestoreUser.fromFirestore(doc);
-      return firestoreUser.toUserSession();
-    } catch (e) {
-      debugPrint('Error fetching user from Firestore: $e');
-      return null;
-    }
-  }
+  /// Counts today as an active day. Repeating it on the same day, for example
+  /// from a second tab, changes nothing.
+  Future<UserSession> recordActivity(String uid) =>
+      _database.runTransaction((transaction) async {
+        final before = _sessionFrom(await transaction.get(_users.doc(uid)));
+        final after = before.withActivity();
+        if (identical(before, after)) return before;
+        transaction.update(_users.doc(uid), {
+          'streak': after.streak,
+          'bestStreak': after.bestStreak,
+          'lastActivityDate': after.lastActivityDate,
+          'streakFreezes': after.streakFreezes,
+          'achievementIds': _achievementIds(after),
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        return after;
+      });
 
-  /// Set up real-time listener for user data changes
-  Stream<UserSession?> streamUserFromFirestore(String uid) {
-    return _usersCollection.doc(uid).snapshots().map((doc) {
-      if (!doc.exists) return null;
-      final firestoreUser = FirestoreUser.fromFirestore(doc);
-      return firestoreUser.toUserSession();
-    });
-  }
-
-  /// Resolves the current friend list from the latest user documents. The
-  /// IDs live in the user's session, while this query keeps displayed XP and
-  /// names fresh as friends continue learning.
-  Future<List<FriendSummary>> fetchFriends(List<String> friendIds) async {
-    final uniqueIds = friendIds.toSet().toList();
-    if (uniqueIds.isEmpty) return const [];
-
-    final docs = await Future.wait(
-      uniqueIds.map((id) => _usersCollection.doc(id).get()),
+  /// Saves a solved module with its XP. A replay can improve the score, but
+  /// never earns the same XP twice.
+  Future<UserSession> recordModuleCompletion({
+    required String uid,
+    required CurriculumModule module,
+    required int score,
+    required int linesUsed,
+    required int executionMs,
+    ModuleActivity? activity,
+    DateTime? solvedAt,
+  }) => _database.runTransaction((transaction) async {
+    final id = module.id;
+    final before = _sessionFrom(await transaction.get(_users.doc(uid)));
+    final after = before.withCompletion(
+      module,
+      score: score,
+      linesUsed: linesUsed,
+      executionMs: executionMs,
+      activity: activity,
+      now: solvedAt,
     );
-    return [
-      for (final doc in docs)
-        if (doc.exists) FriendSummary.fromFirestore(doc),
-    ];
-  }
+    transaction.update(_users.doc(uid), {
+      'xp': after.xp,
+      'completedModuleIds': after.completedModuleIds,
+      'lastModuleId': id,
+      'moduleScores.$id': after.moduleScores[id],
+      'modulePerformance.$id': after.modulePerformance[id]!.toMap(),
+      if (activity != null) 'moduleActivity.$id': activity.toMap(),
+      'achievementIds': _achievementIds(after),
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    return after;
+  });
 
-  /// Live friend list: emits whenever any friend document changes.
-  Stream<List<FriendSummary>> streamFriends(List<String> friendIds) {
+  /// Returns null when the learner cannot afford it.
+  Future<UserSession?> purchaseStreakFreeze(String uid) =>
+      _database.runTransaction((transaction) async {
+        final before = _sessionFrom(await transaction.get(_users.doc(uid)));
+        if (before.xp < streakFreezeCost) return null;
+        final after = before.copyWith(
+          xp: before.xp - streakFreezeCost,
+          streakFreezes: before.streakFreezes + 1,
+        );
+        transaction.update(_users.doc(uid), {
+          'xp': after.xp,
+          'streakFreezes': after.streakFreezes,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        return after;
+      });
+
+  static List<String> _achievementIds(UserSession user) =>
+      {...user.achievementIds, ...Achievements.unlockedIds(user)}.toList();
+
+  // --------------------------------------------------- friends, leaderboard
+
+  Stream<List<FriendSummary>> _streamFriends(List<String> friendIds) {
     final uniqueIds = friendIds.toSet().toList();
     if (uniqueIds.isEmpty) return Stream.value(const <FriendSummary>[]);
 
     final controller = StreamController<List<FriendSummary>>();
     final latestByUid = <String, FriendSummary>{};
-    final subs = <StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>[];
-
-    void emit() {
-      final ordered = [
-        for (final id in uniqueIds)
-          if (latestByUid.containsKey(id)) latestByUid[id]!,
-      ];
-      controller.add(ordered);
-    }
-
-    final chunks = _chunked(uniqueIds, 10);
-    for (final chunk in chunks) {
-      final sub = _usersCollection
-          .where(FieldPath.documentId, whereIn: chunk)
-          .snapshots()
-          .listen((snapshot) {
-            for (final doc in snapshot.docs) {
-              latestByUid[doc.id] = FriendSummary.fromFirestore(doc);
-            }
-            emit();
-          }, onError: controller.addError);
-      subs.add(sub);
-    }
-
-    controller.onCancel = () async {
-      for (final sub in subs) {
-        await sub.cancel();
-      }
-    };
-
+    final subscriptions = [
+      for (final chunk in _chunked(uniqueIds, 10))
+        _publicProfiles
+            .where(FieldPath.documentId, whereIn: chunk)
+            .limit(chunk.length)
+            .snapshots()
+            .listen((snapshot) {
+              for (final doc in snapshot.docs) {
+                latestByUid[doc.id] = FriendSummary.fromMap(doc.id, doc.data());
+              }
+              controller.add([for (final id in uniqueIds) ?latestByUid[id]]);
+            }, onError: controller.addError),
+    ];
+    controller.onCancel = () =>
+        Future.wait([for (final each in subscriptions) each.cancel()]);
     return controller.stream;
   }
 
   /// Live friend list driven by the signed-in user's Firestore document.
   /// This is intentionally based on the remote relationship list rather than
   /// a widget's cached session so both sides of a referral update immediately.
-  Stream<List<FriendSummary>> streamFriendsForUser(String uid) {
-    return switchLatest(
-      _usersCollection
-          .doc(uid)
-          .snapshots()
-          .map((doc) => streamFriends(_stringList(doc.data()?['friendIds']))),
-    );
-  }
+  Stream<List<FriendSummary>> streamFriendsForUser(String uid) => switchLatest(
+    streamUserFromFirestore(
+      uid,
+    ).map((user) => _streamFriends(user?.friendIds ?? const [])),
+  );
 
-  /// Global XP leaderboard from real Firestore user profiles.
+  /// Global XP leaderboard. [currentUser] is always on it, without a rank when
+  /// they are not among the listed top.
   Stream<List<LeaderboardEntry>> streamGlobalLeaderboard({
     required String currentUid,
     required UserSession currentUser,
-    int limit = 50,
-  }) {
-    return _usersCollection
-        .orderBy('xp', descending: true)
-        .limit(limit)
-        .snapshots()
-        .map((snapshot) {
-          final entries = <LeaderboardEntry>[];
-          var rank = 1;
-          var includedCurrentUser = false;
+  }) => _publicProfiles
+      .orderBy('xp', descending: true)
+      .limit(_leaderboardSize)
+      .snapshots()
+      .map((snapshot) {
+        final entries = [
+          for (final (index, doc) in snapshot.docs.indexed)
+            _leaderboardEntry(
+              doc.id,
+              FriendSummary.fromMap(doc.id, doc.data()),
+              rank: index + 1,
+              isCurrentUser: doc.id == currentUid,
+            ),
+        ];
+        if (entries.any((entry) => entry.isCurrentUser)) return entries;
+        return [
+          ...entries,
+          _leaderboardEntry(
+            currentUid,
+            FriendSummary.fromMap(currentUid, publicFieldsOf(currentUser)),
+            rank: null,
+            isCurrentUser: true,
+          ),
+        ];
+      });
 
-          for (final doc in snapshot.docs) {
-            final data = doc.data();
-            final name = _displayNameFromData(data);
-            final xp = _intValue(data['xp']);
-            if (doc.id == currentUid) includedCurrentUser = true;
-            entries.add(
-              LeaderboardEntry(
-                rank: rank++,
-                name: name,
-                xp: xp,
-                avatar: _avatarForUser(doc.id, name),
-              ),
-            );
-          }
+  static LeaderboardEntry _leaderboardEntry(
+    String uid,
+    FriendSummary profile, {
+    required int? rank,
+    required bool isCurrentUser,
+  }) => LeaderboardEntry(
+    rank: rank,
+    name: profile.displayName,
+    xp: profile.xp,
+    avatar: _avatarForUser(uid, profile.displayName),
+    isCurrentUser: isCurrentUser,
+  );
 
-          // Keep the signed-in user visible if they are outside the top list.
-          if (!includedCurrentUser) {
-            final plusSelf = [
-              ...entries,
-              LeaderboardEntry(
-                rank: 0,
-                name: currentUser.displayName,
-                xp: currentUser.xp,
-                avatar: _avatarForUser(currentUid, currentUser.displayName),
-              ),
-            ]..sort((a, b) => b.xp.compareTo(a.xp));
-
-            return [
-              for (var i = 0; i < plusSelf.length; i++)
-                LeaderboardEntry(
-                  rank: i + 1,
-                  name: plusSelf[i].name,
-                  xp: plusSelf[i].xp,
-                  avatar: plusSelf[i].avatar,
-                ),
-            ];
-          }
-
-          return entries;
-        });
-  }
+  // -------------------------------------------------------------- code golf
 
   /// Real-time Code Golf standings for one track.
   Stream<List<CodeGolfEntry>> streamCodeGolfEntries({
@@ -296,353 +373,130 @@ class UserRepository {
     required List<String> friendIds,
   }) {
     final friendSet = friendIds.toSet();
-    return _codeGolfCollection
+    return _golfEntries
         .where('track', isEqualTo: codeGolfTrackKey(track))
         .snapshots()
-        .map((snapshot) {
-          final entries =
-              [
-                for (final doc in snapshot.docs)
-                  CodeGolfEntry.fromMap(
-                    doc.id,
-                    doc.data(),
-                    friendIds: friendSet,
-                  ),
-              ]..sort(
-                (a, b) => a.bytes != b.bytes
-                    ? a.bytes.compareTo(b.bytes)
-                    : a.executionMs != b.executionMs
-                    ? a.executionMs.compareTo(b.executionMs)
-                    : a.accuracy != b.accuracy
-                    ? b.accuracy.compareTo(a.accuracy)
-                    : _dateSort(a.completedAt, b.completedAt),
-              );
-          return entries;
-        });
+        .map(
+          (snapshot) => [
+            for (final doc in snapshot.docs)
+              CodeGolfEntry.fromMap(doc.id, doc.data(), friendIds: friendSet),
+          ],
+        );
   }
 
-  /// Upserts the signed-in user's best Code Golf score for a module.
-  Future<void> upsertCodeGolfEntry({
+  /// The solution behind an entry. Firestore refuses this to learners who have
+  /// not cleared the level themselves.
+  Future<String?> fetchCodeGolfSource(CodeGolfEntry entry) async {
+    final doc = await _golfSources.doc(entry.id).get();
+    return doc.data()?['source'] as String?;
+  }
+
+  /// Enters a solution on the Code Golf board if it beats the learner's
+  /// earlier one for that level: fewer bytes, then faster, then more accurate.
+  Future<void> submitCodeGolfEntry({
     required String uid,
     required UserSession user,
     required CurriculumModule module,
     required String source,
+    required int score,
     required int executionMs,
-    required int completionScore,
-    required double accuracy,
   }) async {
-    final normalizedSource = source.trim();
-    final byteCount = utf8.encode(normalizedSource).length;
-    if (byteCount <= 0) return;
+    final solution = source.trim();
+    final bytes = utf8.encode(solution).length;
+    if (bytes == 0 || !_isCodeLevel(module)) return;
 
-    final docId = '${module.id}_$uid';
-    final docRef = _codeGolfCollection.doc(docId);
-
+    final id = '${module.id}_$uid';
+    final accuracy = (score / module.xpReward).clamp(0.0, 1.0);
     await _database.runTransaction((transaction) async {
-      final existing = await transaction.get(docRef);
-      final existingData = existing.data() ?? const <String, dynamic>{};
-      final currentBytes = _intValue(existingData['bytes']);
-      final currentTime = _intValue(existingData['executionMs']);
-      final currentAccuracy =
-          (existingData['accuracy'] as num?)?.toDouble() ?? 0;
-      final shouldUpdate =
-          !existing.exists ||
-          byteCount < currentBytes ||
-          (byteCount == currentBytes && executionMs < currentTime) ||
-          (byteCount == currentBytes &&
-              executionMs == currentTime &&
-              accuracy > currentAccuracy);
-      if (!shouldUpdate) {
-        return;
+      final best = (await transaction.get(_golfEntries.doc(id))).data();
+      if (best != null) {
+        final order = [
+          bytes.compareTo(_intValue(best['bytes'])),
+          executionMs.compareTo(_intValue(best['executionMs'])),
+          (best['accuracy'] as num? ?? 0).compareTo(accuracy),
+        ].firstWhere((result) => result != 0, orElse: () => 0);
+        if (order >= 0) return;
       }
 
-      transaction.set(docRef, {
+      transaction.set(_golfEntries.doc(id), {
         'uid': uid,
         'track': codeGolfTrackKey(module.track),
         'moduleId': module.id,
         'moduleTitle': module.title,
-        'bytes': byteCount,
-        'source': normalizedSource,
+        'bytes': bytes,
         'executionMs': executionMs,
-        'completionScore': completionScore,
+        'completionScore': score,
         'accuracy': accuracy,
-        'playerName': user.displayName,
-        'avatar': _avatarForUser(uid, user.displayName),
-        'completedAt':
-            existingData['completedAt'] ?? FieldValue.serverTimestamp(),
+        'playerName': user.publicName,
+        'avatar': _avatarForUser(uid, user.publicName),
+        'completedAt': best?['completedAt'] ?? FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-    });
-  }
-
-  /// Records a sign-in/activity event in the same document that powers the
-  /// profile. The transaction makes a second tab or a refresh idempotent for
-  /// the current day and applies a freeze only when there was exactly one
-  /// missed day.
-  Future<UserSession> recordActivity(String uid) async {
-    final userRef = _usersCollection.doc(uid);
-    await _database.runTransaction((transaction) async {
-      final doc = await transaction.get(userRef);
-      if (!doc.exists) return;
-      final data = doc.data() ?? const <String, dynamic>{};
-      final activity = _nextActivity(
-        lastActivityDate: data['lastActivityDate'] as String?,
-        streak: _intValue(data['streak'], fallback: 1),
-        bestStreak: _intValue(
-          data['bestStreak'],
-          fallback: _intValue(data['streak'], fallback: 1),
-        ),
-        streakFreezes: _intValue(data['streakFreezes']),
-      );
-      final existingAchievements = _stringList(data['achievementIds']);
-      final current = FirestoreUser.fromFirestore(doc).toUserSession();
-      final projected = current.copyWith(
-        streak: activity.streak,
-        bestStreak: activity.bestStreak,
-        lastActivityDate: activity.lastActivityDate,
-        streakFreezes: activity.streakFreezes,
-      );
-      final achievements = {
-        ...existingAchievements,
-        ...Achievements.unlockedIds(projected),
-      }.toList();
-      transaction.update(userRef, {
-        'streak': activity.streak,
-        'bestStreak': activity.bestStreak,
-        'lastActivityDate': activity.lastActivityDate,
-        'streakFreezes': activity.streakFreezes,
-        'achievementIds': achievements,
+      });
+      transaction.set(_golfSources.doc(id), {
+        'uid': uid,
+        'moduleId': module.id,
+        'source': solution,
         'updatedAt': FieldValue.serverTimestamp(),
       });
     });
-    return await fetchUserFromFirestore(uid) ??
-        (throw StateError('Profile could not be refreshed after activity.'));
   }
 
-  /// Atomically persists a verified module result, XP delta, streak update,
-  /// achievement unlocks, performance metrics and the Code Golf submission.
-  /// A replay can improve a score or Code Golf result, but never awards the
-  /// full module XP a second time.
-  Future<UserSession> recordModuleCompletion({
-    required String uid,
-    required UserSession user,
-    required CurriculumModule module,
-    required int score,
-    required int linesUsed,
-    required int executionMs,
-    required String source,
-  }) async {
-    final userRef = _usersCollection.doc(uid);
-    final codeGolfRef = _codeGolfCollection.doc('${module.id}_$uid');
-    final isCodeTrack =
-        module.type == ModuleType.logicGrid ||
-        module.type == ModuleType.sqlTerminal ||
-        module.type == ModuleType.rocketFlight;
+  static bool _isCodeLevel(CurriculumModule module) => switch (module.type) {
+    ModuleType.logicGrid ||
+    ModuleType.sqlTerminal ||
+    ModuleType.rocketFlight => true,
+    ModuleType.cybersecurityRoom || ModuleType.arduinoSimulator => false,
+  };
 
-    await _database.runTransaction((transaction) async {
-      final userDoc = await transaction.get(userRef);
-      if (!userDoc.exists) {
-        throw StateError('Profile not found.');
-      }
-      final codeDoc = isCodeTrack ? await transaction.get(codeGolfRef) : null;
-      final data = userDoc.data() ?? const <String, dynamic>{};
-      final completed = _stringList(data['completedModuleIds']);
-      final scores = _intMap(data['moduleScores']);
-      final performanceMap = _mapValue(data['modulePerformance']);
-      final existingPerformance = performanceMap[module.id] == null
-          ? null
-          : ModulePerformance.fromMap(performanceMap[module.id]);
-      final currentScore = scores[module.id];
-      final bestScore = currentScore == null || score > currentScore
-          ? score
-          : currentScore;
-      final improvesPerformance =
-          existingPerformance == null ||
-          score > existingPerformance.score ||
-          (score == existingPerformance.score &&
-              executionMs < existingPerformance.executionMs);
-      final now = DateTime.now();
-      final nextPerformance = improvesPerformance
-          ? ModulePerformance(
-              score: bestScore,
-              linesUsed: linesUsed,
-              executionMs: executionMs,
-              accuracy: (score / module.xpReward).clamp(0.0, 1.0),
-              attempts: (existingPerformance?.attempts ?? 0) + 1,
-              firstCompletedAt: existingPerformance?.firstCompletedAt ?? now,
-              lastCompletedAt: now,
-            )
-          : existingPerformance.copyWith(
-              score: bestScore,
-              attempts: existingPerformance.attempts + 1,
-              lastCompletedAt: now,
-            );
-      if (!completed.contains(module.id)) completed.add(module.id);
-      scores[module.id] = bestScore;
-      final firestorePerformance = nextPerformance.toMap();
-      if (existingPerformance == null) {
-        firestorePerformance['firstCompletedAt'] = FieldValue.serverTimestamp();
-      }
-      firestorePerformance['lastCompletedAt'] = FieldValue.serverTimestamp();
-      performanceMap[module.id] = firestorePerformance;
-
-      final currentXp = _intValue(data['xp']);
-      final xpDelta = currentScore == null
-          ? score
-          : (score - currentScore).clamp(0, score).toInt();
-      final activity = _nextActivity(
-        lastActivityDate: data['lastActivityDate'] as String?,
-        streak: _intValue(data['streak'], fallback: 1),
-        bestStreak: _intValue(
-          data['bestStreak'],
-          fallback: _intValue(data['streak'], fallback: 1),
-        ),
-        streakFreezes: _intValue(data['streakFreezes']),
-      );
-      final current = FirestoreUser.fromFirestore(userDoc).toUserSession();
-      final projected = current.copyWith(
-        xp: currentXp + xpDelta,
-        completedModuleIds: completed,
-        moduleScores: scores,
-        modulePerformance: {
-          for (final entry in performanceMap.entries)
-            entry.key: ModulePerformance.fromMap(entry.value),
-        },
-        streak: activity.streak,
-        bestStreak: activity.bestStreak,
-        lastActivityDate: activity.lastActivityDate,
-        streakFreezes: activity.streakFreezes,
-      );
-      final achievements = {
-        ..._stringList(data['achievementIds']),
-        ...Achievements.unlockedIds(projected),
-      }.toList();
-      transaction.update(userRef, {
-        'xp': currentXp + xpDelta,
-        'completedModuleIds': completed,
-        'moduleScores': scores,
-        'modulePerformance': performanceMap,
-        'streak': activity.streak,
-        'bestStreak': activity.bestStreak,
-        'lastActivityDate': activity.lastActivityDate,
-        'streakFreezes': activity.streakFreezes,
-        'achievementIds': achievements,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-
-      final normalizedSource = source.trim();
-      final bytes = utf8.encode(normalizedSource).length;
-      if (isCodeTrack && bytes > 0) {
-        final previous = codeDoc?.data() ?? const <String, dynamic>{};
-        final previousBytes = _intValue(previous['bytes']);
-        final previousTime = _intValue(previous['executionMs']);
-        final previousAccuracy =
-            (previous['accuracy'] as num?)?.toDouble() ?? 0;
-        final shouldWrite =
-            !codeDoc!.exists ||
-            bytes < previousBytes ||
-            (bytes == previousBytes && executionMs < previousTime) ||
-            (bytes == previousBytes &&
-                executionMs == previousTime &&
-                projected.modulePerformance[module.id]!.accuracy >
-                    previousAccuracy);
-        if (shouldWrite) {
-          transaction.set(codeGolfRef, {
-            'uid': uid,
-            'track': codeGolfTrackKey(module.track),
-            'moduleId': module.id,
-            'moduleTitle': module.title,
-            'bytes': bytes,
-            'source': normalizedSource,
-            'executionMs': executionMs,
-            'completionScore': score,
-            'accuracy': (score / module.xpReward).clamp(0.0, 1.0),
-            'playerName': user.displayName,
-            'avatar': _avatarForUser(uid, user.displayName),
-            'completedAt':
-                previous['completedAt'] ?? FieldValue.serverTimestamp(),
-            'updatedAt': FieldValue.serverTimestamp(),
-          }, SetOptions(merge: true));
-        }
-      }
-    });
-
-    return await fetchUserFromFirestore(uid) ??
-        (throw StateError('Profile could not be refreshed after completion.'));
-  }
+  // ----------------------------------------------------------- certificates
 
   /// Stable ID used by both the private issue flow and the public certificate
   /// page. Issuing the same module twice returns the same certificate.
   String certificateIdFor(String uid, String moduleId) => '${uid}_$moduleId';
 
-  /// Creates a public certificate only after Firestore confirms that the user
-  /// completed [module]. This is deliberately checked server-side in the
-  /// transaction and again in firestore.rules, so the UI cannot mint a dummy
-  /// certificate by changing local state.
+  /// Returns the certificate for [module], issuing it first if needed. The
+  /// score comes from the stored profile, and firestore.rules checks it again.
   Future<ModuleCertificate> ensureModuleCertificate({
     required String uid,
     required UserSession user,
     required CurriculumModule module,
   }) async {
-    final certificateId = certificateIdFor(uid, module.id);
-    final certificateRef = _certificatesCollection.doc(certificateId);
-    final userRef = _usersCollection.doc(uid);
-    final score = user.moduleScores[module.id] ?? module.xpReward;
-
-    await _database.runTransaction((transaction) async {
-      final userDoc = await transaction.get(userRef);
-      final certificateDoc = await transaction.get(certificateRef);
-
-      if (certificateDoc.exists) return;
-      if (!userDoc.exists) {
+    final ref = _certificates.doc(certificateIdFor(uid, module.id));
+    var doc = await ref.get();
+    if (!doc.exists) {
+      final account = await fetchUserFromFirestore(uid);
+      if (account == null) {
         throw const CertificateException('Your profile was not found.');
       }
-
-      final completed =
-          (userDoc.data()?['completedModuleIds'] as List<dynamic>?)
-              ?.whereType<String>()
-              .toList() ??
-          const <String>[];
-      if (!completed.contains(module.id)) {
+      if (!account.completedModuleIds.contains(module.id)) {
         throw CertificateException(
           'Complete ${module.title} before issuing its certificate.',
         );
       }
-
-      final certificate = ModuleCertificate(
-        certificateId: certificateId,
-        uid: uid,
-        moduleId: module.id,
-        moduleTitle: module.title,
-        moduleDescription: module.description,
-        trackLabel: module.track.label,
-        learnerName: user.displayName,
-        score: score,
-        issuedAt: DateTime.now(),
-      );
-      transaction.set(certificateRef, certificate.toFirestore());
-    });
-
-    final certificateDoc = await certificateRef.get();
-    if (!certificateDoc.exists) {
-      throw const CertificateException(
-        'Certificate was not saved. Please try again.',
-      );
+      final name = user.displayName.runes.take(UserSession.maxNameLength);
+      await ref.set({
+        'uid': uid,
+        'moduleId': module.id,
+        'learnerName': String.fromCharCodes(name),
+        // Modules cleared before scores were kept count as the minimum.
+        'score': account.moduleScores[module.id] ?? 10,
+        'issuedAt': FieldValue.serverTimestamp(),
+        'verifiedBy': 'Ngoding Lok',
+      });
+      doc = await ref.get();
     }
-    return ModuleCertificate.fromFirestore(certificateDoc);
+    return ModuleCertificate.fromFirestore(doc);
   }
 
-  /// Public read used by the certificate page linked from LinkedIn. Firestore
-  /// rules allow reads of certificate records but not arbitrary user records.
+  /// Public read used by the certificate page linked from LinkedIn.
   Future<ModuleCertificate?> fetchPublicCertificate(
     String certificateId,
   ) async {
     if (certificateId.trim().isEmpty || certificateId.contains('/')) {
       return null;
     }
-    final doc = await _certificatesCollection.doc(certificateId).get();
-    if (!doc.exists) return null;
-    return ModuleCertificate.fromFirestore(doc);
+    final doc = await _certificates.doc(certificateId).get();
+    return doc.exists ? ModuleCertificate.fromFirestore(doc) : null;
   }
 
   /// Reads the user's existing credentials by their deterministic IDs. This
@@ -652,434 +506,149 @@ class UserRepository {
     required String uid,
     required Iterable<String> moduleIds,
   }) async {
-    final ids = moduleIds.toSet();
-    if (ids.isEmpty) return const {};
-    final docs = await Future.wait(
-      ids.map(
-        (moduleId) =>
-            _certificatesCollection.doc(certificateIdFor(uid, moduleId)).get(),
-      ),
-    );
+    final docs = await Future.wait([
+      for (final moduleId in moduleIds.toSet())
+        _certificates.doc(certificateIdFor(uid, moduleId)).get(),
+    ]);
     return {
       for (final doc in docs)
         if (doc.exists) doc.id: ModuleCertificate.fromFirestore(doc),
     };
   }
 
-  /// Atomically accepts an invite code, connects both accounts, and awards
-  /// exactly 50 XP to each account. The redemption document and the guarded
-  /// `referralRewardClaimed` field make retries idempotent.
+  // -------------------------------------------------------------- referrals
+
+  /// Every account has one referral code, which follows from its UID. The
+  /// rules depend on that: nobody can register somebody else's code.
+  String referralCodeForUid(String uid) {
+    final normalized = uid
+        .replaceAll(RegExp(r'[^A-Za-z0-9]'), '')
+        .toUpperCase();
+    return 'NG${normalized.padRight(8, 'X').substring(0, 8)}';
+  }
+
+  /// Lets others find this account by its code. Codes saved by older versions
+  /// also held the owner's name and email address; those are replaced.
+  Future<void> _publishReferralCode(String uid) async {
+    final ref = _referralCodes.doc(referralCodeForUid(uid));
+    final stored = (await ref.get()).data();
+    if (stored != null &&
+        stored.keys.every(const {'ownerUid', 'updatedAt'}.contains)) {
+      return;
+    }
+    await ref.set({'ownerUid': uid, 'updatedAt': FieldValue.serverTimestamp()});
+  }
+
+  /// Accepts an invite code, connects both accounts, and awards
+  /// [ReferralReconciliationPlan.rewardXp] to each. All three documents are
+  /// written together, and an account can do this once.
   Future<UserSession> redeemReferralCode(String uid, String rawCode) async {
     final code = rawCode.trim().toUpperCase();
     if (code.isEmpty) {
       throw const ReferralException('Enter a referral code first.');
     }
-
-    final codeDoc = await _referralCodesCollection.doc(code).get();
-    if (!codeDoc.exists) {
-      throw const ReferralException('That referral code was not found.');
-    }
-
-    final codeData = codeDoc.data() ?? const <String, dynamic>{};
-    final referrerUid = codeData['ownerUid'] as String?;
+    final codeDoc = RegExp(r'^[A-Z0-9]+$').hasMatch(code)
+        ? await _referralCodes.doc(code).get()
+        : null;
+    final referrerUid = codeDoc?.data()?['ownerUid'] as String?;
     if (referrerUid == null || referrerUid.isEmpty) {
-      throw const ReferralException('That referral code is no longer valid.');
+      throw const ReferralException('That referral code was not found.');
     }
     if (referrerUid == uid) {
       throw const ReferralException('You cannot use your own referral code.');
     }
 
-    final inviteeRef = _usersCollection.doc(uid);
-    final referrerRef = _usersCollection.doc(referrerUid);
-    final redemptionRef = _redemptionsCollection.doc(uid);
-
-    await _database.runTransaction((transaction) async {
-      final inviteeDoc = await transaction.get(inviteeRef);
-      final referrerDoc = await transaction.get(referrerRef);
-      final redemptionDoc = await transaction.get(redemptionRef);
-
-      if (!inviteeDoc.exists) {
-        throw const ReferralException(
-          'Your account is not ready for referrals yet.',
+    const reward = ReferralReconciliationPlan.rewardXp;
+    final UserSession? updated;
+    try {
+      updated = await _database.runTransaction((transaction) async {
+        final before = _sessionFrom(await transaction.get(_users.doc(uid)));
+        final redemption = await transaction.get(_redemptions.doc(uid));
+        if (redemption.exists ||
+            before.referralRewardClaimed ||
+            before.referredBy != null) {
+          return null;
+        }
+        final after = before.copyWith(
+          xp: before.xp + reward,
+          friendIds: {...before.friendIds, referrerUid}.toList(),
+          referredBy: referrerUid,
+          referralRewardClaimed: true,
         );
-      }
-      if (!referrerDoc.exists) {
-        throw const ReferralException(
-          'The inviting account could not be found.',
-        );
-      }
-      if (redemptionDoc.exists ||
-          inviteeDoc.data()?['referralRewardClaimed'] == true ||
-          (inviteeDoc.data()?['referredBy'] as String?)?.isNotEmpty == true) {
-        throw const ReferralException(
-          'This account has already used a referral reward.',
-        );
-      }
-
-      final inviteeData = inviteeDoc.data()!;
-      final referrerData = referrerDoc.data()!;
-      final inviteeFriends = _stringList(inviteeData['friendIds']);
-      final referrerFriends = _stringList(referrerData['friendIds']);
-      if (!inviteeFriends.contains(referrerUid)) {
-        inviteeFriends.add(referrerUid);
-      }
-      if (!referrerFriends.contains(uid)) {
-        referrerFriends.add(uid);
-      }
-
-      transaction.update(inviteeRef, {
-        'xp': _intValue(inviteeData['xp']) + 50,
-        'friendIds': inviteeFriends,
-        'referredBy': referrerUid,
-        'referralRewardClaimed': true,
-        'updatedAt': FieldValue.serverTimestamp(),
+        transaction
+          ..update(_users.doc(uid), {
+            'xp': after.xp,
+            'friendIds': after.friendIds,
+            'referredBy': referrerUid,
+            'referralRewardClaimed': true,
+            'updatedAt': FieldValue.serverTimestamp(),
+          })
+          // The referrer's profile is private, so this has to work unseen.
+          ..update(_users.doc(referrerUid), {
+            'xp': FieldValue.increment(reward),
+            'friendIds': FieldValue.arrayUnion([uid]),
+            'updatedAt': FieldValue.serverTimestamp(),
+          })
+          ..set(_redemptions.doc(uid), {
+            'inviteeUid': uid,
+            'referrerUid': referrerUid,
+            'code': code,
+            'rewardXp': reward,
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+        return after;
       });
-      transaction.update(referrerRef, {
-        'xp': _intValue(referrerData['xp']) + 50,
-        'friendIds': referrerFriends,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-      transaction.set(redemptionRef, {
-        'inviteeUid': uid,
-        'referrerUid': referrerUid,
-        'code': code,
-        'rewardXp': 50,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-    });
-
-    final updated = await fetchUserFromFirestore(uid);
+    } on FirebaseException catch (error) {
+      if (error.code != 'not-found') rethrow;
+      throw const ReferralException('The inviting account could not be found.');
+    }
     if (updated == null) {
       throw const ReferralException(
-        'Referral saved, but your profile could not be refreshed.',
+        'This account has already used a referral reward.',
       );
     }
     return updated;
   }
 
-  /// Repairs a relationship created before a stale session save could erase
-  /// referral fields from the invitee. The validated redemption record is the
-  /// authority, so the repair is safe to repeat and never links arbitrary
-  /// accounts.
+  /// Repairs the invited learner's side of a referral that an older version
+  /// of the app overwrote. The redemption record is the authority, so this is
+  /// safe to repeat and never links arbitrary accounts.
   Future<void> reconcileReferralFriendLink(String uid) async {
-    final inviteeRef = _usersCollection.doc(uid);
-    final redemptionRef = _redemptionsCollection.doc(uid);
-
+    final redemption = (await _redemptions.doc(uid).get()).data();
+    if (redemption == null) return;
     await _database.runTransaction((transaction) async {
-      final inviteeDoc = await transaction.get(inviteeRef);
-      final redemptionDoc = await transaction.get(redemptionRef);
-      if (!inviteeDoc.exists || !redemptionDoc.exists) return;
-
-      final inviteeData = inviteeDoc.data() ?? const <String, dynamic>{};
-      final redemption = redemptionDoc.data() ?? const <String, dynamic>{};
-      final referrerUid = redemption['referrerUid'] as String?;
-      if (referrerUid == null || referrerUid.isEmpty) return;
-
-      final referrerRef = _usersCollection.doc(referrerUid);
-      final referrerDoc = await transaction.get(referrerRef);
-      if (!referrerDoc.exists) return;
-
+      final profile = (await transaction.get(_users.doc(uid))).data();
+      if (profile == null) return;
       final plan = ReferralReconciliationPlan.fromDocuments(
         inviteeUid: uid,
         redemption: redemption,
-        invitee: inviteeData,
-        referrer: referrerDoc.data() ?? const <String, dynamic>{},
+        invitee: profile,
       );
-      if (plan == null) return;
-
-      if (plan.needsInviteeUpdate(inviteeData)) {
-        final inviteeUpdate = <String, dynamic>{
-          'friendIds': plan.inviteeFriendIds,
-          'referredBy': plan.referrerUid,
-          'referralRewardClaimed': true,
-          'updatedAt': FieldValue.serverTimestamp(),
-        };
-        if (plan.awardsInvitee) {
-          inviteeUpdate['xp'] = plan.repairedInviteeXp;
-        }
-        transaction.update(inviteeRef, inviteeUpdate);
-      }
-      if (plan.needsReferrerUpdate) {
-        transaction.update(referrerRef, {
-          'friendIds': plan.referrerFriendIds,
-          'updatedAt': FieldValue.serverTimestamp(),
-        });
-      }
+      if (plan == null || !plan.needsInviteeUpdate(profile)) return;
+      transaction.update(_users.doc(uid), {
+        'xp': plan.repairedInviteeXp,
+        'friendIds': plan.inviteeFriendIds,
+        'referredBy': plan.referrerUid,
+        'referralRewardClaimed': true,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
     });
   }
 
-  /// Update specific user fields (optimized for incremental updates)
-  Future<void> updateUserFields(
-    String uid,
-    Map<String, dynamic> updates,
-  ) async {
-    try {
-      updates['updatedAt'] = FieldValue.serverTimestamp();
-      await _usersCollection.doc(uid).update(updates);
-    } catch (e) {
-      debugPrint('Error updating user in Firestore: $e');
-      rethrow;
-    }
+  // ---------------------------------------------------------------- helpers
+
+  static UserSession _sessionFrom(_Doc doc) {
+    final data = doc.data();
+    if (data == null) throw StateError('Profile not found.');
+    return UserSession.fromJson(data);
   }
 
-  /// Update XP after level completion
-  Future<void> updateXp(String uid, int newXp) async {
-    await updateUserFields(uid, {'xp': newXp});
-  }
+  static int _intValue(Object? value) => (value as num?)?.toInt() ?? 0;
 
-  /// Add completed module
-  @Deprecated('Use recordModuleCompletion so metrics and streaks stay atomic.')
-  Future<void> addCompletedModule(
-    String uid,
-    String moduleId,
-    int score,
-  ) async {
-    try {
-      await _database.runTransaction((transaction) async {
-        final docRef = _usersCollection.doc(uid);
-        final doc = await transaction.get(docRef);
-        if (!doc.exists) throw StateError('Profile not found.');
-        final data = doc.data() ?? const <String, dynamic>{};
-
-        final completedModuleIds = _stringList(data['completedModuleIds']);
-        final moduleScores = _intMap(data['moduleScores']);
-
-        if (!completedModuleIds.contains(moduleId)) {
-          completedModuleIds.add(moduleId);
-        }
-
-        final currentScore = moduleScores[moduleId];
-        if (currentScore == null || score > currentScore) {
-          moduleScores[moduleId] = score;
-        }
-
-        transaction.update(docRef, {
-          'completedModuleIds': completedModuleIds,
-          'moduleScores': moduleScores,
-          'updatedAt': FieldValue.serverTimestamp(),
-        });
-      });
-    } catch (e) {
-      debugPrint('Error adding completed module: $e');
-      rethrow;
-    }
-  }
-
-  /// Add badge to user
-  Future<void> addBadge(String uid, String badgeId) async {
-    try {
-      await _database.runTransaction((transaction) async {
-        final docRef = _usersCollection.doc(uid);
-        final doc = await transaction.get(docRef);
-
-        final badges = List<String>.from(
-          (doc['badges'] as List? ?? []).cast<String>(),
-        );
-
-        if (!badges.contains(badgeId)) {
-          badges.add(badgeId);
-        }
-
-        transaction.update(docRef, {
-          'badges': badges,
-          'updatedAt': FieldValue.serverTimestamp(),
-        });
-      });
-    } catch (e) {
-      debugPrint('Error adding badge: $e');
-      rethrow;
-    }
-  }
-
-  /// Sync local user session with Firestore (merge strategy: Firestore wins on conflicts)
-  Future<UserSession> syncUserSession(
-    String uid,
-    UserSession localSession,
-  ) async {
-    try {
-      final remoteSession = await fetchUserFromFirestore(uid);
-      if (remoteSession == null) {
-        // No remote data, save local to Firestore
-        await saveUserToFirestore(localSession, uid);
-        return localSession;
-      }
-
-      final mergedScores = <String, int>{...remoteSession.moduleScores};
-      for (final entry in localSession.moduleScores.entries) {
-        final remoteScore = mergedScores[entry.key];
-        if (remoteScore == null || entry.value > remoteScore) {
-          mergedScores[entry.key] = entry.value;
-        }
-      }
-      final mergedPerformance = <String, ModulePerformance>{
-        ...remoteSession.modulePerformance,
-      };
-      for (final entry in localSession.modulePerformance.entries) {
-        final remotePerformance = mergedPerformance[entry.key];
-        if (remotePerformance == null ||
-            _isBetterPerformance(entry.value, remotePerformance)) {
-          mergedPerformance[entry.key] = entry.value;
-        }
-      }
-
-      // Merge progress monotonically. A refresh must not erase a locally
-      // finished module or replace a best score with an older device snapshot.
-      final mergedSession = localSession.copyWith(
-        xp: remoteSession.xp > localSession.xp
-            ? remoteSession.xp
-            : localSession.xp,
-        completedModuleIds: {
-          ...localSession.completedModuleIds,
-          ...remoteSession.completedModuleIds,
-        }.toList(),
-        moduleScores: mergedScores,
-        modulePerformance: mergedPerformance,
-        streak: remoteSession.lastActivityDate == null
-            ? localSession.streak
-            : remoteSession.streak,
-        bestStreak: remoteSession.bestStreak > localSession.bestStreak
-            ? remoteSession.bestStreak
-            : localSession.bestStreak,
-        lastActivityDate:
-            remoteSession.lastActivityDate ?? localSession.lastActivityDate,
-        badges: {...localSession.badges, ...remoteSession.badges}.toList(),
-        achievementIds: {
-          ...localSession.achievementIds,
-          ...remoteSession.achievementIds,
-        }.toList(),
-        streakFreezes: remoteSession.streakFreezes,
-        cyberRoomProgress: {
-          ...localSession.cyberRoomProgress,
-          ...remoteSession.cyberRoomProgress,
-        },
-        referralCode: remoteSession.referralCode ?? localSession.referralCode,
-        referredBy: remoteSession.referredBy ?? localSession.referredBy,
-        referralRewardClaimed:
-            remoteSession.referralRewardClaimed ||
-            localSession.referralRewardClaimed,
-        friendIds: {
-          ...localSession.friendIds,
-          ...remoteSession.friendIds,
-        }.toList(),
-      );
-
-      // Save merged version back
-      await saveUserToFirestore(mergedSession, uid);
-      return mergedSession;
-    } catch (e) {
-      debugPrint('Error syncing user session: $e');
-      return localSession;
-    }
-  }
-
-  /// Delete user data from Firestore (for account deletion)
-  Future<void> deleteUser(String uid) async {
-    try {
-      await _usersCollection.doc(uid).delete();
-    } catch (e) {
-      debugPrint('Error deleting user: $e');
-      rethrow;
-    }
-  }
-
-  static int _dateSort(DateTime? a, DateTime? b) {
-    if (a == null && b == null) return 0;
-    if (a == null) return 1;
-    if (b == null) return -1;
-    return a.compareTo(b);
-  }
-
-  static bool _isBetterPerformance(
-    ModulePerformance candidate,
-    ModulePerformance current,
-  ) =>
-      candidate.score > current.score ||
-      (candidate.score == current.score &&
-          candidate.executionMs < current.executionMs);
-
-  static Map<String, dynamic> _mapValue(Object? value) =>
-      value is Map ? Map<String, dynamic>.from(value) : <String, dynamic>{};
-
-  static Map<String, int> _intMap(Object? value) {
-    final map = _mapValue(value);
-    return {for (final entry in map.entries) entry.key: _intValue(entry.value)};
-  }
-
-  static _ActivityState _nextActivity({
-    required String? lastActivityDate,
-    required int streak,
-    required int bestStreak,
-    required int streakFreezes,
-    DateTime? now,
-  }) {
-    final current = now ?? DateTime.now();
-    final today = _dayKey(current);
-    if (lastActivityDate == today) {
-      return _ActivityState(
-        streak: streak,
-        bestStreak: bestStreak,
-        lastActivityDate: today,
-        streakFreezes: streakFreezes,
-      );
-    }
-
-    final previous = lastActivityDate == null
-        ? null
-        : DateTime.tryParse(lastActivityDate);
-    final currentDay = DateTime(current.year, current.month, current.day);
-    final gap = previous == null
-        ? null
-        : currentDay
-              .difference(DateTime(previous.year, previous.month, previous.day))
-              .inDays;
-    var nextStreak = 1;
-    var nextFreezes = streakFreezes;
-    if (gap == 1) {
-      nextStreak = streak + 1;
-    } else if (gap == 2 && streakFreezes > 0) {
-      nextStreak = streak + 1;
-      nextFreezes--;
-    }
-    return _ActivityState(
-      streak: nextStreak,
-      bestStreak: nextStreak > bestStreak ? nextStreak : bestStreak,
-      lastActivityDate: today,
-      streakFreezes: nextFreezes,
-    );
-  }
-
-  static String _dayKey(DateTime date) =>
-      '${date.year.toString().padLeft(4, '0')}-'
-      '${date.month.toString().padLeft(2, '0')}-'
-      '${date.day.toString().padLeft(2, '0')}';
-
-  static int _intValue(Object? value, {int fallback = 0}) =>
-      (value as num?)?.toInt() ?? fallback;
-
-  static List<String> _stringList(Object? value) =>
-      (value as List<dynamic>?)?.whereType<String>().toList() ?? <String>[];
-
-  static List<List<String>> _chunked(List<String> values, int size) {
-    if (values.isEmpty) return const <List<String>>[];
-    final chunks = <List<String>>[];
-    for (var i = 0; i < values.length; i += size) {
-      final end = i + size > values.length ? values.length : i + size;
-      chunks.add(values.sublist(i, end));
-    }
-    return chunks;
-  }
-
-  static String _displayNameFromData(Map<String, dynamic> data) {
-    final rawName = data['name'] as String?;
-    if (rawName != null && rawName.trim().isNotEmpty) {
-      return rawName.trim();
-    }
-    final email = data['email'] as String?;
-    if (email != null && email.contains('@')) {
-      return email.split('@').first;
-    }
-    return 'coder';
-  }
+  static List<List<String>> _chunked(List<String> values, int size) => [
+    for (var start = 0; start < values.length; start += size)
+      values.skip(start).take(size).toList(),
+  ];
 
   static String _avatarForUser(String uid, String seed) {
     const avatars = [
@@ -1093,18 +662,4 @@ class UserRepository {
     final hash = uid.hashCode ^ seed.hashCode;
     return avatars[hash.abs() % avatars.length];
   }
-}
-
-class _ActivityState {
-  final int streak;
-  final int bestStreak;
-  final String lastActivityDate;
-  final int streakFreezes;
-
-  const _ActivityState({
-    required this.streak,
-    required this.bestStreak,
-    required this.lastActivityDate,
-    required this.streakFreezes,
-  });
 }

@@ -42,18 +42,23 @@
     in <head> is what Google's site review looks for. Its onload sets the
     load flag the Flutter app checks before offering a live rewarded ad, so
     the app never mistakes "still loading" for "no ads", and never pretends
-    the local fallback is a live ad. Ad Placement API docs:
+    the local fallback is a live ad. Its onerror tells the app right away that
+    the script was blocked. Ad Placement API docs:
     https://developers.google.com/ad-placement
+
+    TEST ADS: data-adbreak-test="on" requests test ads, which earn nothing. It
+    is there on purpose while the project is being demonstrated. Remove the
+    attribute to serve live ads.
   -->
   <script async
       src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-2836563830601298"
       crossorigin="anonymous"
       data-ad-frequency-hint="30s"
       data-adbreak-test="on"
-      onload="window.__NGECODE_ADSENSE_LOADED__ = true;"></script>
+      onload="window.__NGECODE_ADSENSE_LOADED__ = true;"
+      onerror="window.__NGECODE_ADSENSE_BLOCKED__ = true;"></script>
   <script>
     window.__NGECODE_ADSENSE_PUBLISHER_ID__ = 'ca-pub-2836563830601298';
-    window.__NGECODE_ADSENSE_TEST_MODE__ = true;
     window.__NGECODE_ADSENSE_CONFIGURED__ = true;
     // Preserve the flag if adsbygoogle.js already fired its onload above.
     window.__NGECODE_ADSENSE_LOADED__ =
@@ -61,7 +66,6 @@
     window.adsbygoogle = window.adsbygoogle || [];
     function adBreak(o) { window.adsbygoogle.push(o); }
     function adConfig(o) { window.adsbygoogle.push(o); }
-    // Force testing mode to on so ads fill even before AdSense account approval
     adConfig({ preloadAdBreaks: 'on', sound: 'off', onReady: () => { window.__NGECODE_ADSENSE_LOADED__ = true; } });
   </script>
 </head>

@@ -1,9 +1,10 @@
 import '../curriculum/language_track.dart';
 
 /// One row on the Code Golf leaderboard: a player's shortest (fewest-byte)
-/// solution to a specific level. [source] is gated by the screen — only shown
-/// to players who have themselves cleared [moduleId].
+/// solution to a specific level. The solution itself is stored apart, where
+/// firestore.rules opens it only to players who cleared [moduleId] themselves.
 class CodeGolfEntry {
+  final String id;
   final String uid;
   final String player;
   final String avatar;
@@ -11,7 +12,6 @@ class CodeGolfEntry {
   final LanguageTrack track;
   final String moduleId;
   final String moduleTitle;
-  final String source;
   final bool isFriend;
   final int executionMs;
   final double accuracy;
@@ -19,6 +19,7 @@ class CodeGolfEntry {
   final DateTime? completedAt;
 
   const CodeGolfEntry({
+    required this.id,
     required this.uid,
     required this.player,
     required this.avatar,
@@ -26,7 +27,6 @@ class CodeGolfEntry {
     required this.track,
     required this.moduleId,
     required this.moduleTitle,
-    required this.source,
     required this.isFriend,
     required this.executionMs,
     required this.accuracy,
@@ -42,6 +42,7 @@ class CodeGolfEntry {
     final track = codeGolfTrackFromKey(data['track'] as String?);
     final completedAt = _dateValue(data['completedAt']);
     return CodeGolfEntry(
+      id: documentId,
       uid: uid,
       player: data['playerName'] as String? ?? 'anonymous',
       avatar: data['avatar'] as String? ?? '\u{1F464}',
@@ -49,7 +50,6 @@ class CodeGolfEntry {
       track: track,
       moduleId: data['moduleId'] as String? ?? '',
       moduleTitle: data['moduleTitle'] as String? ?? 'Untitled module',
-      source: data['source'] as String? ?? '',
       isFriend: friendIds.contains(uid),
       executionMs: (data['executionMs'] as num?)?.toInt() ?? 0,
       accuracy: (data['accuracy'] as num?)?.toDouble() ?? 0,

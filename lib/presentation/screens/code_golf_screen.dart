@@ -42,6 +42,9 @@ class _CodeGolfScreenState extends State<CodeGolfScreen> {
   String? _expandedKey;
   DateTime? _lastSnapshotAt;
 
+  /// Kept between rebuilds, so that opening a row does not load it all again.
+  late Stream<List<CodeGolfEntry>> _entries = _entriesStream();
+
   Widget _rowFor(CodeGolfEntry e, int i, NoirSkin skin) {
     final key = '${e.uid}-${e.moduleId}';
     return _GolfRow(
@@ -50,6 +53,7 @@ class _CodeGolfScreenState extends State<CodeGolfScreen> {
       skin: skin,
       unlocked: widget.user.completedModuleIds.contains(e.moduleId),
       expanded: _expandedKey == key,
+      loadSource: () => widget.repository.fetchCodeGolfSource(e),
       onToggle: () =>
           setState(() => _expandedKey = _expandedKey == key ? null : key),
     );
@@ -103,7 +107,6 @@ class _CodeGolfScreenState extends State<CodeGolfScreen> {
   @override
   Widget build(BuildContext context) {
     final skin = NoirSkin.of(context);
-    final entriesStream = _entriesStream();
 
     return Scaffold(
       backgroundColor: skin.bg,
@@ -159,6 +162,7 @@ class _CodeGolfScreenState extends State<CodeGolfScreen> {
                         skin: skin,
                         onSelected: (i) => setState(() {
                           _track = _golfTracks[i];
+                          _entries = _entriesStream();
                           _expandedKey = null;
                         }),
                       ),
@@ -166,7 +170,7 @@ class _CodeGolfScreenState extends State<CodeGolfScreen> {
                     const SizedBox(height: 6),
                     Expanded(
                       child: StreamBuilder<List<CodeGolfEntry>>(
-                        stream: entriesStream,
+                        stream: _entries,
                         builder: (context, snapshot) {
                           if (snapshot.hasData) {
                             _lastSnapshotAt = DateTime.now();
@@ -379,6 +383,7 @@ class _GolfRow extends StatelessWidget {
   final NoirSkin skin;
   final bool unlocked;
   final bool expanded;
+  final Future<String?> Function() loadSource;
   final VoidCallback onToggle;
 
   const _GolfRow({
@@ -387,6 +392,7 @@ class _GolfRow extends StatelessWidget {
     required this.skin,
     required this.unlocked,
     required this.expanded,
+    required this.loadSource,
     required this.onToggle,
   });
 
@@ -496,7 +502,7 @@ class _GolfRow extends StatelessWidget {
                     icon: Icons.timer_outlined,
                   ),
                   _MetricChip(
-                    label: '${(entry.accuracy * 100).round()}% accuracy',
+                    label: '${(entry.accuracy * 100).round()}% of max score',
                     icon: Icons.track_changes,
                   ),
                   if (entry.completedAt != null)
@@ -508,7 +514,7 @@ class _GolfRow extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               if (unlocked)
-                _CodeBlock(source: entry.source)
+                _Solution(key: ValueKey(entry.id), load: loadSource)
               else
                 Container(
                   width: double.infinity,
@@ -599,6 +605,34 @@ class _MetricChip extends StatelessWidget {
 
 String _shortDate(DateTime date) =>
     '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
+
+/// The winning code. It is stored apart from the standings, so it is loaded
+/// when a learner who cleared the level opens the row.
+class _Solution extends StatefulWidget {
+  final Future<String?> Function() load;
+
+  const _Solution({super.key, required this.load});
+
+  @override
+  State<_Solution> createState() => _SolutionState();
+}
+
+class _SolutionState extends State<_Solution> {
+  late final Future<String?> _source = widget.load();
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<String?>(
+    future: _source,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      return _CodeBlock(
+        source: snapshot.data ?? 'This solution could not be loaded.',
+      );
+    },
+  );
+}
 
 class _CodeBlock extends StatelessWidget {
   final String source;

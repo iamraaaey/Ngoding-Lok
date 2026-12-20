@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ngecode_juh/core/ads/adsense_rewarded.dart';
 
 void main() {
-  test('hint-ad flow: unavailable ads never grant a hint', () async {
+  test('hint-ad flow: a missing ad is reported, not simulated', () async {
     var rewarded = false;
     String? unavailableMessage;
 
@@ -14,6 +14,7 @@ void main() {
 
     AdSenseRewarded.showRewardedAd(
       onRewarded: () => rewarded = true,
+      onDismissed: () => fail('No ad was shown.'),
       onUnavailable: (message) => unavailableMessage = message,
     );
 

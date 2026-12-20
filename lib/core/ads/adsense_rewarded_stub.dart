@@ -14,9 +14,9 @@ class AdSenseRewarded {
 
   static void showRewardedAd({
     required VoidCallback onRewarded,
-    VoidCallback? onDismissed,
-    ValueChanged<String>? onUnavailable,
+    required VoidCallback onDismissed,
+    required ValueChanged<String> onUnavailable,
   }) {
-    onUnavailable?.call('AdSense rewarded ads are only available on the web.');
+    onUnavailable('AdSense rewarded ads are only available on the web.');
   }
 }

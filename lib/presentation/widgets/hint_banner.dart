@@ -1,290 +1,162 @@
 import 'package:flutter/material.dart';
+
+import '../../core/session/level_session.dart';
 import '../theme/landing_tokens.dart';
 
-/// Enhanced hint banner with smooth animations, responsive design, and improved UX.
-/// Shows AI tutor's Socratic hint with loading state and interactive feedback.
-class HintBanner extends StatefulWidget {
-  final String hint;
-  final bool isLoading;
+/// Shows the hints that were unlocked in a level. The newest is in front, and
+/// the arrows go back to the earlier ones.
+class HintBanner extends StatelessWidget {
+  final LevelSession session;
 
-  const HintBanner({super.key, required this.hint, this.isLoading = false});
-
-  @override
-  State<HintBanner> createState() => _HintBannerState();
-}
-
-class _HintBannerState extends State<HintBanner>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _animationController;
-  late Animation<double> _slideAnimation;
-  late Animation<double> _fadeAnimation;
+  const HintBanner({super.key, required this.session});
 
   @override
-  void initState() {
-    super.initState();
-    _animationController = AnimationController(
-      duration: const Duration(milliseconds: 600),
-      vsync: this,
-    );
-
-    _slideAnimation = Tween<double>(begin: 20, end: 0).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
-    );
-
-    _fadeAnimation = Tween<double>(begin: 0, end: 1).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
-    );
-
-    _animationController.forward();
-  }
-
-  @override
-  void didUpdateWidget(HintBanner oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.isLoading && !widget.isLoading) {
-      _animationController.forward(from: 0);
-    }
-  }
-
-  @override
-  void dispose() {
-    _animationController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isMobile = MediaQuery.of(context).size.width < 600;
-    final isCompact = MediaQuery.of(context).size.width < 400;
-
-    return AnimatedBuilder(
-      animation: _animationController,
-      builder: (context, child) {
-        return Transform.translate(
-          offset: Offset(0, _slideAnimation.value),
-          child: Opacity(
-            opacity: _fadeAnimation.value,
-            child: Container(
-              width: double.infinity,
-              color: LandingTokens.voidBlack,
-              padding: EdgeInsets.fromLTRB(
-                isCompact ? 8 : 12,
-                12,
-                isCompact ? 8 : 12,
-                0,
-              ),
-              child: _HintCard(
-                hint: widget.hint,
-                isLoading: widget.isLoading,
-                isMobile: isMobile,
-                isCompact: isCompact,
-              ),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: session,
+    builder: (context, _) {
+      if (session.isLoadingHint) {
+        return const _BannerCard(
+          leading: SizedBox.square(
+            dimension: 16,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: LandingTokens.signal,
             ),
           ),
+          heading: 'AI tutor',
+          message: 'Looking at your work...',
         );
-      },
-    );
-  }
-}
-
-class _HintCard extends StatelessWidget {
-  final String hint;
-  final bool isLoading;
-  final bool isMobile;
-  final bool isCompact;
-
-  const _HintCard({
-    required this.hint,
-    required this.isLoading,
-    required this.isMobile,
-    required this.isCompact,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: isCompact ? 12 : 16,
-        vertical: isCompact ? 10 : 12,
-      ),
-      decoration: BoxDecoration(
-        color: LandingTokens.signal.withValues(alpha: 0.07),
-        borderRadius: LandingTokens.mediumRadius,
-        border: Border.all(
-          color: LandingTokens.signal.withValues(alpha: 0.35),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: LandingTokens.signal.withValues(alpha: 0.1),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: isCompact
-          ? _CompactLayout(
-              hint: hint,
-              isLoading: isLoading,
-            )
-          : _FullLayout(
-              hint: hint,
-              isLoading: isLoading,
-              isMobile: isMobile,
-            ),
-    );
-  }
-}
-
-class _FullLayout extends StatelessWidget {
-  final String hint;
-  final bool isLoading;
-  final bool isMobile;
-
-  const _FullLayout({
-    required this.hint,
-    required this.isLoading,
-    required this.isMobile,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _LoadingIndicator(isLoading: isLoading),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                isLoading ? 'Generating hint...' : 'Hint',
-                style: LandingTokens.mono(
-                  fontSize: isMobile ? 11 : 12,
-                  color: LandingTokens.textMuted,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                isLoading
-                    ? '> searching your code for insights...'
-                    : '> $hint',
-                style: TextStyle(
-                  fontFamily: 'JetBrainsMono',
-                  fontSize: isMobile ? 12 : 13,
-                  color: LandingTokens.textPrimary,
-                  height: 1.4,
-                ),
-                maxLines: 5,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _CompactLayout extends StatelessWidget {
-  final String hint;
-  final bool isLoading;
-
-  const _CompactLayout({
-    required this.hint,
-    required this.isLoading,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        _LoadingIndicator(isLoading: isLoading),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            isLoading
-                ? '> generating...'
-                : '> $hint',
-            style: TextStyle(
-              fontFamily: 'JetBrainsMono',
-              fontSize: 11,
-              color: LandingTokens.textPrimary,
-              height: 1.3,
-            ),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _LoadingIndicator extends StatefulWidget {
-  final bool isLoading;
-
-  const _LoadingIndicator({required this.isLoading});
-
-  @override
-  State<_LoadingIndicator> createState() => _LoadingIndicatorState();
-}
-
-class _LoadingIndicatorState extends State<_LoadingIndicator>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _spinController;
-
-  @override
-  void initState() {
-    super.initState();
-    _spinController = AnimationController(
-      duration: const Duration(milliseconds: 2000),
-      vsync: this,
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _spinController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (widget.isLoading) {
-      return RotationTransition(
-        turns: _spinController,
-        child: Container(
-          width: 16,
-          height: 16,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: LandingTokens.signal.withValues(alpha: 0.3),
-              width: 2,
-            ),
-          ),
-          child: Center(
-            child: Container(
-              width: 10,
-              height: 10,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: LandingTokens.signal.withValues(alpha: 0.6),
-              ),
-            ),
-          ),
-        ),
+      }
+      if (session.hints.isEmpty) return const SizedBox.shrink();
+      // A new key for every new hint, so that the banner jumps to it.
+      return _HintPager(
+        key: ValueKey(session.hints.length),
+        hints: session.hints,
       );
-    }
+    },
+  );
+}
 
-    return Icon(
-      Icons.smart_toy,
-      color: LandingTokens.signal,
-      size: 16,
+class _HintPager extends StatefulWidget {
+  final List<LevelHint> hints;
+
+  const _HintPager({super.key, required this.hints});
+
+  @override
+  State<_HintPager> createState() => _HintPagerState();
+}
+
+class _HintPagerState extends State<_HintPager> {
+  late int _index = widget.hints.length - 1;
+
+  @override
+  Widget build(BuildContext context) {
+    final hint = widget.hints[_index];
+    return _BannerCard(
+      leading: Icon(
+        hint.isAi ? Icons.smart_toy : Icons.lightbulb,
+        color: LandingTokens.signal,
+        size: 16,
+      ),
+      heading: 'Hint ${_index + 1}: ${hint.title}',
+      message: hint.message,
+      trailing: widget.hints.length == 1
+          ? null
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _arrow('Earlier hint', Icons.chevron_left, _index - 1),
+                _arrow('Later hint', Icons.chevron_right, _index + 1),
+              ],
+            ),
     );
   }
+
+  Widget _arrow(String tooltip, IconData icon, int target) => IconButton(
+    tooltip: tooltip,
+    visualDensity: VisualDensity.compact,
+    color: LandingTokens.signal,
+    disabledColor: LandingTokens.textFaint,
+    onPressed: target < 0 || target >= widget.hints.length
+        ? null
+        : () => setState(() => _index = target),
+    icon: Icon(icon, size: 18),
+  );
+}
+
+class _BannerCard extends StatelessWidget {
+  final Widget leading;
+  final String heading;
+  final String message;
+  final Widget? trailing;
+
+  const _BannerCard({
+    required this.leading,
+    required this.heading,
+    required this.message,
+    this.trailing,
+  });
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(begin: 0, end: 1),
+    duration: LandingTokens.motionFor(context, LandingTokens.motionSlow),
+    curve: Curves.easeOut,
+    builder: (context, shown, child) => Opacity(
+      opacity: shown,
+      child: Transform.translate(
+        offset: Offset(0, 20 * (1 - shown)),
+        child: child,
+      ),
+    ),
+    child: Container(
+      width: double.infinity,
+      color: LandingTokens.voidBlack,
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      child: Container(
+        // Long hints scroll, so that they never push the game off the screen.
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.25,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: LandingTokens.signal.withValues(alpha: 0.07),
+          borderRadius: LandingTokens.mediumRadius,
+          border: Border.all(
+            color: LandingTokens.signal.withValues(alpha: 0.35),
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(padding: const EdgeInsets.only(top: 2), child: leading),
+            const SizedBox(width: 12),
+            Expanded(
+              child: SingleChildScrollView(
+                child: Semantics(
+                  liveRegion: true,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        heading,
+                        style: LandingTokens.mono(
+                          fontSize: 12,
+                          color: LandingTokens.textMuted,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(message, style: LandingTokens.mono()),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            ?trailing,
+          ],
+        ),
+      ),
+    ),
+  );
 }

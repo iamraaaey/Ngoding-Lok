@@ -1,17 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ngecode_juh/core/curriculum/curriculum.dart';
-import 'package:ngecode_juh/presentation/screens/sql_game_screen.dart';
+import 'package:ngecode_juh/core/session/user_session.dart';
+import 'package:ngecode_juh/presentation/screens/level_screen.dart';
 
 /// Drives the SQL case screen's Schema tab: opens it, toggles a table
 /// dropdown, and switches to Graph (ERD) view — verifying both render without
 /// overflow across widths.
 void main() {
   Widget harness() => MaterialApp(
-    home: SqlGameScreen(
+    home: LevelScreen(
       module: Curriculum.byId('m2'),
-      onRequestHintAd: ({required onGranted, onCancelled}) {},
-      onWin: ({required linesUsed, required executionMs, sourceCode}) async {},
+      user: const UserSession(email: 'detective@example.com'),
+      unlockHint: ({required onGranted, required onCancelled}) {},
+      onWin: (_) async {},
+      onActivity: (_) {},
+      onRoomProgress: (_) {},
+      onBadgeAwarded: (_) {},
       onBack: () {},
     ),
   );

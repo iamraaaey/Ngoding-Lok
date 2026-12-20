@@ -7,6 +7,9 @@ class GameState {
   final int targetX;
   final int targetY;
   final int gridSize;
+
+  /// Blocked squares drawn on the board, as `(x, y)`.
+  final Set<(int, int)> walls;
   final bool isExecuting;
   final int activeLineIndex;
   final bool goalReached;
@@ -17,6 +20,7 @@ class GameState {
     this.targetX = 3,
     this.targetY = 3,
     this.gridSize = 5,
+    this.walls = const {},
     this.isExecuting = false,
     this.activeLineIndex = -1,
     this.goalReached = false,
@@ -35,6 +39,7 @@ class GameState {
       targetX: targetX,
       targetY: targetY,
       gridSize: gridSize,
+      walls: walls,
       isExecuting: isExecuting ?? this.isExecuting,
       activeLineIndex: activeLineIndex ?? this.activeLineIndex,
       goalReached: goalReached ?? this.goalReached,
@@ -45,6 +50,7 @@ class GameState {
         targetX: targetX,
         targetY: targetY,
         gridSize: gridSize,
+        walls: walls,
       );
 
   bool get isAtGoal => playerX == targetX && playerY == targetY;

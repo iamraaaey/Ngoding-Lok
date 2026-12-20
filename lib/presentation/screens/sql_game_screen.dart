@@ -6,12 +6,14 @@ import '../../core/curriculum/curriculum_module.dart';
 import '../../core/curriculum/module_config.dart';
 import '../../core/curriculum/sql_case_catalog.dart';
 import '../../core/interpreter/sql_checker.dart';
-import '../../core/session/hint_service.dart';
+import '../../core/session/api_service.dart';
+import '../../core/session/level_session.dart';
 import '../../core/timer/game_timer_controller.dart';
 import '../theme/landing_tokens.dart';
 import '../widgets/code_editor.dart';
 import '../widgets/console_log.dart';
 import '../widgets/hint_banner.dart';
+import '../widgets/hint_button.dart';
 import '../widgets/landing/landing_button.dart';
 import '../widgets/landing/landing_surface.dart';
 
@@ -21,24 +23,13 @@ import '../widgets/landing/landing_surface.dart';
 /// the three case tables and the final answer is checked in the Submit tab.
 /// Other curriculum modules keep the original single-query completion flow.
 class SqlGameScreen extends StatefulWidget {
-  final CurriculumModule module;
-  final void Function({
-    required VoidCallback onGranted,
-    VoidCallback? onCancelled,
-  })
-  onRequestHintAd;
-  final Future<void> Function({
-    required int linesUsed,
-    required int executionMs,
-    String? sourceCode,
-  })
-  onWin;
+  final LevelSession session;
+  final WinCallback onWin;
   final VoidCallback onBack;
 
   const SqlGameScreen({
     super.key,
-    required this.module,
-    required this.onRequestHintAd,
+    required this.session,
     required this.onWin,
     required this.onBack,
   });
@@ -48,28 +39,28 @@ class SqlGameScreen extends StatefulWidget {
 }
 
 class _SqlGameScreenState extends State<SqlGameScreen> {
+  late final CurriculumModule _module = widget.session.module;
   late final TextEditingController _codeController = TextEditingController(
-    text: widget.module.initialCode,
+    text: _module.initialCode,
   );
   final TextEditingController _findingController = TextEditingController();
   final TextEditingController _notesController = TextEditingController();
   final SqlChecker _checker = SqlChecker();
   final List<String> _consoleLogs = [];
-  final GameTimerController _timerController = GameTimerController();
-  final HintService _hintService = HintService();
 
-  late final SqlCase _caseFile = SqlCaseCatalog.forModule(widget.module);
+  late final SqlCase _caseFile = SqlCaseCatalog.forModule(_module);
   bool _isExecuting = false;
   bool _isSyncing = false;
-  bool _hasHint = false;
-  bool _isFetchingHint = false;
   bool _isDatabaseLoading = false;
   bool _sideBySide = false;
-  String? _dynamicHintMessage;
   String? _queryError;
   String? _submissionMessage;
   bool _submissionCorrect = false;
   int _activeTab = 0;
+
+  /// The tab with the editor and the results.
+  static const _workspaceTab = 1;
+
   List<String> _resultColumns = const [];
   List<List<Object?>> _resultRows = const [];
 
@@ -83,7 +74,6 @@ class _SqlGameScreenState extends State<SqlGameScreen> {
   @override
   void initState() {
     super.initState();
-    _timerController.start();
     _notesController.addListener(_persistNotes);
     _loadNotes();
     if (_isCaseStudy) {
@@ -100,7 +90,6 @@ class _SqlGameScreenState extends State<SqlGameScreen> {
     _findingController.dispose();
     _notesController.removeListener(_persistNotes);
     _notesController.dispose();
-    _timerController.dispose();
     super.dispose();
   }
 
@@ -125,43 +114,26 @@ class _SqlGameScreenState extends State<SqlGameScreen> {
     }
   }
 
-  String get _notesKey => 'sqlnoir-notes-${widget.module.id}';
+  String get _notesKey => 'sqlnoir-notes-${_module.id}';
 
   void _log(String message) => setState(() => _consoleLogs.add(message));
 
-  void _onGetHint() {
-    _timerController.stop();
-    widget.onRequestHintAd(
-      onGranted: () {
-        setState(() {
-          _hasHint = true;
-          _isFetchingHint = true;
-        });
-        _timerController.start();
-        _loadDynamicHint();
-      },
-      onCancelled: () => _timerController.start(),
-    );
+  /// What the tutor gets to see.
+  String _currentWork() {
+    final finding = _findingController.text.trim();
+    return finding.isEmpty
+        ? _codeController.text
+        : '${_codeController.text}\n-- My answer: $finding';
   }
 
-  Future<void> _loadDynamicHint() async {
-    final config = widget.module.config as SqlTerminalConfig;
-    final result = await _hintService.fetchSocraticHint(
-      moduleType: 'sql_terminal',
-      moduleId: widget.module.id,
-      moduleTitle: widget.module.title,
-      levelObjective: widget.module.description,
-      moduleContext:
-          'Query goal: ${config.instruction}\n'
-          'Table: ${config.table}\n'
-          'Schema: ${config.schema.join(', ')}',
-      currentCode: _codeController.text,
+  Future<void> _win() {
+    final source = _codeController.text;
+    setState(() => _isSyncing = true);
+    return widget.onWin(
+      linesUsed: ApiService.countLines(source),
+      executionMs: widget.session.elapsedMs,
+      sourceCode: source,
     );
-    if (!mounted) return;
-    setState(() {
-      _dynamicHintMessage = result?.hintMessage;
-      _isFetchingHint = false;
-    });
   }
 
   Future<void> _executeCode() async {
@@ -171,8 +143,9 @@ class _SqlGameScreenState extends State<SqlGameScreen> {
       return;
     }
 
-    final config = widget.module.config as SqlTerminalConfig;
+    final config = _module.config as SqlTerminalConfig;
     setState(() {
+      _activeTab = _workspaceTab;
       _isExecuting = true;
       _consoleLogs.clear();
       _queryError = null;
@@ -180,34 +153,27 @@ class _SqlGameScreenState extends State<SqlGameScreen> {
     _log('> ${_codeController.text.replaceAll('\n', ' ')}');
 
     await Future.delayed(const Duration(milliseconds: 800));
+    if (!mounted) return;
     final result = _checker.check(_codeController.text, config);
 
     if (result.type == SqlCheckResultType.success) {
       _log('Executing Query...');
       for (final line in result.serverLog) {
         await Future.delayed(const Duration(milliseconds: 400));
+        if (!mounted) return;
         _log(line);
       }
-      _timerController.stop();
-      setState(() {
-        _isExecuting = false;
-        _isSyncing = true;
-      });
-      await widget.onWin(
-        linesUsed: _codeController.text
-            .split('\n')
-            .where((l) => l.trim().isNotEmpty)
-            .length,
-        executionMs: _timerController.elapsedSeconds.value * 1000,
-        sourceCode: _codeController.text,
-      );
+      setState(() => _isExecuting = false);
+      await _win();
     } else {
+      widget.session.recordFailedRun();
       _log('Error: ${result.detail}');
       setState(() => _isExecuting = false);
     }
   }
 
   Future<void> _executeCaseQuery() async {
+    setState(() => _activeTab = _workspaceTab);
     final query = _codeController.text.trim();
     if (query.isEmpty) {
       setState(() {
@@ -238,6 +204,8 @@ class _SqlGameScreenState extends State<SqlGameScreen> {
     if (result.error == null) {
       _log('Query executed successfully.');
       _log('[${result.rows.length} ROWS RETURNED]');
+    } else {
+      widget.session.recordFailedRun();
     }
   }
 
@@ -296,10 +264,6 @@ class _SqlGameScreenState extends State<SqlGameScreen> {
   }
 
   Future<void> _submitFinding() async {
-    if (!_isCaseStudy) {
-      await _executeCode();
-      return;
-    }
     final answer = _findingController.text.trim();
     if (answer.isEmpty) {
       setState(() {
@@ -316,22 +280,17 @@ class _SqlGameScreenState extends State<SqlGameScreen> {
           ? 'Case closed. Vincent Malone confessed to the theft.'
           : 'That name does not match the evidence. Recheck the interview transcript.';
     });
-    if (!correct || _isSyncing) return;
-    _timerController.stop();
-    setState(() => _isSyncing = true);
-    await widget.onWin(
-      linesUsed: _codeController.text
-          .split('\n')
-          .where((l) => l.trim().isNotEmpty)
-          .length,
-      executionMs: _timerController.elapsedSeconds.value * 1000,
-      sourceCode: _codeController.text,
-    );
+    if (_isSyncing) return;
+    if (!correct) {
+      widget.session.recordFailedRun();
+      return;
+    }
+    await _win();
   }
 
   @override
   Widget build(BuildContext context) {
-    final config = widget.module.config as SqlTerminalConfig;
+    final config = _module.config as SqlTerminalConfig;
     return Scaffold(
       backgroundColor: _SqlNoir.background,
       body: Stack(
@@ -344,14 +303,12 @@ class _SqlGameScreenState extends State<SqlGameScreen> {
                 children: [
                   _SqlHeader(
                     caseFile: _caseFile,
-                    module: widget.module,
-                    timerController: _timerController,
-                    hasHint: _hasHint,
+                    session: widget.session,
+                    currentWork: _currentWork,
                     isExecuting: _isExecuting,
                     isSyncing: _isSyncing,
                     sideBySide: _sideBySide,
                     onBack: widget.onBack,
-                    onGetHint: _hasHint ? null : _onGetHint,
                     onRun: _executeCode,
                     onToggleSideBySide: () {
                       if (constraints.maxWidth < 900) {
@@ -367,13 +324,10 @@ class _SqlGameScreenState extends State<SqlGameScreen> {
                       setState(() => _sideBySide = !_sideBySide);
                     },
                   ),
-                  if (_hasHint)
-                    HintBanner(
-                      hint: _dynamicHintMessage ?? widget.module.hint,
-                      isLoading: _isFetchingHint,
-                    ),
+                  HintBanner(session: widget.session),
                   Expanded(
                     child: _CaseShell(
+                      canSubmit: _isCaseStudy,
                       activeTab: _activeTab,
                       onTabChanged: (tab) => setState(() => _activeTab = tab),
                       child: Padding(
@@ -417,7 +371,7 @@ class _SqlGameScreenState extends State<SqlGameScreen> {
         _workspaceView(config),
         _schemaView(config),
         _notesView(),
-        _submitView(),
+        if (_isCaseStudy) _submitView(),
       ],
     );
   }
@@ -755,29 +709,26 @@ class _SqlGameScreenState extends State<SqlGameScreen> {
 
 class _SqlHeader extends StatelessWidget {
   final SqlCase caseFile;
-  final CurriculumModule module;
-  final GameTimerController timerController;
-  final bool hasHint, isExecuting, isSyncing, sideBySide;
+  final LevelSession session;
+  final ValueGetter<String> currentWork;
+  final bool isExecuting, isSyncing, sideBySide;
   final VoidCallback onBack, onToggleSideBySide, onRun;
-  final VoidCallback? onGetHint;
 
   const _SqlHeader({
     required this.caseFile,
-    required this.module,
-    required this.timerController,
-    required this.hasHint,
+    required this.session,
+    required this.currentWork,
     required this.isExecuting,
     required this.isSyncing,
     required this.sideBySide,
     required this.onBack,
     required this.onToggleSideBySide,
     required this.onRun,
-    required this.onGetHint,
   });
 
   @override
   Widget build(BuildContext context) {
-    final xp = caseFile.xp ?? module.xpReward;
+    final xp = session.module.xpReward;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
       child: Column(
@@ -825,11 +776,10 @@ class _SqlHeader extends StatelessWidget {
             builder: (context, constraints) {
               final compact = constraints.maxWidth < 620;
               final actions = [
-                _HeaderButton(
-                  icon: Icons.lightbulb_outline,
-                  label: 'Hint',
-                  onPressed: onGetHint,
-                  compact: true,
+                HintButton(
+                  session: session,
+                  currentWork: currentWork,
+                  iconOnly: constraints.maxWidth < 800,
                 ),
                 const SizedBox(width: 8),
                 _RunButton(
@@ -848,7 +798,7 @@ class _SqlHeader extends StatelessWidget {
                           value: caseFile.title,
                         ),
                         const SizedBox(width: 8),
-                        _TimerChip(timerController: timerController),
+                        _TimerChip(timerController: session.timer),
                       ],
                     ),
                     const SizedBox(height: 6),
@@ -866,7 +816,8 @@ class _SqlHeader extends StatelessWidget {
                     value: caseFile.title,
                   ),
                   const Spacer(),
-                  _TimerChip(timerController: timerController),
+                  _TimerChip(timerController: session.timer),
+                  const SizedBox(width: 8),
                   ...actions,
                 ],
               );
@@ -879,11 +830,14 @@ class _SqlHeader extends StatelessWidget {
 }
 
 class _CaseShell extends StatelessWidget {
+  /// Whether the case ends with naming a suspect. Others end with the query.
+  final bool canSubmit;
   final int activeTab;
   final ValueChanged<int> onTabChanged;
   final Widget child;
 
   const _CaseShell({
+    required this.canSubmit,
     required this.activeTab,
     required this.onTabChanged,
     required this.child,
@@ -894,8 +848,8 @@ class _CaseShell extends StatelessWidget {
     (Icons.code, 'SQL Workspace'),
     (Icons.storage_outlined, 'Schema'),
     (Icons.edit_note, 'Notes'),
-    (Icons.send_outlined, 'Submit'),
   ];
+  static const _submitTab = (Icons.send_outlined, 'Submit');
 
   @override
   Widget build(BuildContext context) => Container(
@@ -917,10 +871,13 @@ class _CaseShell extends StatelessWidget {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                for (var i = 0; i < _tabs.length; i++)
+                for (final (i, (icon, label)) in [
+                  ..._tabs,
+                  if (canSubmit) _submitTab,
+                ].indexed)
                   _TabButton(
-                    icon: _tabs[i].$1,
-                    label: _tabs[i].$2,
+                    icon: icon,
+                    label: label,
                     active: activeTab == i,
                     onPressed: () => onTabChanged(i),
                   ),
@@ -1660,20 +1617,19 @@ class _HeaderButton extends StatelessWidget {
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
-  final bool active, compact;
+  final bool active;
 
   const _HeaderButton({
     required this.icon,
     required this.label,
     required this.onPressed,
     this.active = false,
-    this.compact = false,
   });
 
   @override
   Widget build(BuildContext context) => TextButton.icon(
     onPressed: onPressed,
-    icon: Icon(icon, size: compact ? 15 : 16),
+    icon: Icon(icon, size: 16),
     label: Text(label),
     style: TextButton.styleFrom(
       foregroundColor: active ? _SqlNoir.accent : _SqlNoir.ink,
@@ -1684,9 +1640,9 @@ class _HeaderButton extends StatelessWidget {
       shape: const RoundedRectangleBorder(
         borderRadius: LandingTokens.smallRadius,
       ),
-      padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 14, vertical: 9),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
       textStyle: _SqlNoir.body.copyWith(
-        fontSize: compact ? 12 : 13,
+        fontSize: 13,
         fontWeight: FontWeight.w700,
       ),
     ),

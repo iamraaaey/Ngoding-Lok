@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../../core/session/email_auth_service.dart';
 import '../theme/landing_tokens.dart';
@@ -25,6 +27,7 @@ class _EmailVerificationBannerState extends State<EmailVerificationBanner>
   bool _isVerified = false;
   bool _isLoading = false;
   bool _canResend = true;
+  Timer? _resendCooldown;
   late final AnimationController _fadeController;
 
   @override
@@ -39,6 +42,7 @@ class _EmailVerificationBannerState extends State<EmailVerificationBanner>
 
   @override
   void dispose() {
+    _resendCooldown?.cancel();
     _fadeController.dispose();
     super.dispose();
   }
@@ -71,10 +75,12 @@ class _EmailVerificationBannerState extends State<EmailVerificationBanner>
             backgroundColor: LandingTokens.signal,
           ),
         );
-        // Disable resend for 60 seconds
+        // "Refresh Status" stays usable during this pause.
         setState(() => _canResend = false);
-        await Future.delayed(const Duration(seconds: 60));
-        if (mounted) setState(() => _canResend = true);
+        _resendCooldown = Timer(
+          const Duration(seconds: 60),
+          () => setState(() => _canResend = true),
+        );
       }
     } catch (e) {
       if (mounted) {

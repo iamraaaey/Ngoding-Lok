@@ -115,12 +115,8 @@ class _LeagueMapScreenState extends State<LeagueMapScreen> {
       for (var i = 0; i < trackModules.length; i++)
         _LevelEntry(
           number: i + 1,
-          title: _track == LanguageTrack.sql
-              ? 'Case #${SqlCaseCatalog.forModule(trackModules[i]).number}: ${SqlCaseCatalog.forModule(trackModules[i]).title}'
-              : trackModules[i].title,
-          subtitle: _track == LanguageTrack.sql
-              ? SqlCaseCatalog.forModule(trackModules[i]).brief
-              : trackModules[i].description,
+          title: trackModules[i].listTitle,
+          subtitle: trackModules[i].listDescription,
           module: trackModules[i],
           // Testing mode: every module is launchable without completing a
           // previous module. Completion still records scores and badges.

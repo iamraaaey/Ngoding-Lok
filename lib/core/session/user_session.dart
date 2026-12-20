@@ -1,4 +1,9 @@
+import 'dart:math' as math;
+
+import '../curriculum/curriculum.dart';
+import '../curriculum/curriculum_module.dart';
 import '../cybersecurity/cyber_room.dart';
+import 'module_activity.dart';
 import 'module_performance.dart';
 
 /// Immutable snapshot of the logged-in student: their identity, XP total,
@@ -34,8 +39,12 @@ class UserSession {
   /// Detailed, durable performance for each cleared module.
   final Map<String, ModulePerformance> modulePerformance;
 
+  /// What it took to clear each module for the first time, and how far the
+  /// player got in the ones that are still open.
+  final Map<String, ModuleActivity> moduleActivity;
+
   /// Number of "Streak Freeze" tokens the player owns, bought with XP on the
-  /// Profile screen. A freeze would spare a missed day from breaking a streak.
+  /// Profile screen. A freeze spares one missed day from breaking a streak.
   final int streakFreezes;
   final Map<String, CyberRoomProgress> cyberRoomProgress;
   final List<String> badges;
@@ -69,6 +78,7 @@ class UserSession {
     this.lastActivityDate,
     this.moduleScores = const {},
     this.modulePerformance = const {},
+    this.moduleActivity = const {},
     this.streakFreezes = 0,
     this.cyberRoomProgress = const {},
     this.badges = const [],
@@ -79,13 +89,26 @@ class UserSession {
     this.friendIds = const [],
   });
 
-  String get displayName {
+  String get displayName => _trimmedName ?? email.split('@').first;
+
+  /// The name other learners see. Never part of the email address.
+  String get publicName {
+    final name = _trimmedName ?? 'Coder';
+    return String.fromCharCodes(name.runes.take(maxNameLength)).trim();
+  }
+
+  /// The longest name that firestore.rules accepts.
+  static const int maxNameLength = 80;
+
+  String? get _trimmedName {
     final trimmed = name?.trim();
-    if (trimmed != null && trimmed.isNotEmpty) return trimmed;
-    return email.split('@').first;
+    return trimmed == null || trimmed.isEmpty ? null : trimmed;
   }
 
   UserSession copyWith({
+    String? email,
+    String? name,
+    String? photoUrl,
     int? xp,
     List<String>? completedModuleIds,
     int? streak,
@@ -93,6 +116,7 @@ class UserSession {
     String? lastActivityDate,
     Map<String, int>? moduleScores,
     Map<String, ModulePerformance>? modulePerformance,
+    Map<String, ModuleActivity>? moduleActivity,
     int? streakFreezes,
     Map<String, CyberRoomProgress>? cyberRoomProgress,
     List<String>? badges,
@@ -103,9 +127,9 @@ class UserSession {
     List<String>? friendIds,
   }) {
     return UserSession(
-      email: email,
-      name: name,
-      photoUrl: photoUrl,
+      email: email ?? this.email,
+      name: name ?? this.name,
+      photoUrl: photoUrl ?? this.photoUrl,
       xp: xp ?? this.xp,
       completedModuleIds: completedModuleIds ?? this.completedModuleIds,
       streak: streak ?? this.streak,
@@ -113,6 +137,7 @@ class UserSession {
       lastActivityDate: lastActivityDate ?? this.lastActivityDate,
       moduleScores: moduleScores ?? this.moduleScores,
       modulePerformance: modulePerformance ?? this.modulePerformance,
+      moduleActivity: moduleActivity ?? this.moduleActivity,
       streakFreezes: streakFreezes ?? this.streakFreezes,
       cyberRoomProgress: cyberRoomProgress ?? this.cyberRoomProgress,
       badges: badges ?? this.badges,
@@ -133,43 +158,116 @@ class UserSession {
   UserSession withBadge(String badge) =>
       copyWith(badges: [...badges, if (!badges.contains(badge)) badge]);
 
-  /// Applies one activity event using the device's local calendar day. This
-  /// is used for demo sessions; signed-in sessions use the same calculation
-  /// inside the repository transaction.
-  UserSession withActivity({DateTime? now}) {
-    final current = now ?? DateTime.now();
-    final today = _dayKey(current);
-    if (lastActivityDate == today) return this;
+  UserSession withModuleActivity(String moduleId, ModuleActivity activity) =>
+      copyWith(moduleActivity: {...moduleActivity, moduleId: activity});
 
-    final previous = _parseDay(lastActivityDate);
-    final yesterday = DateTime(
-      current.year,
-      current.month,
-      current.day,
-    ).subtract(const Duration(days: 1));
-    final nextStreak = previous != null && _sameDay(previous, yesterday)
-        ? streak + 1
-        : 1;
+  /// Marks today, in the device's time zone, as an active day. The streak
+  /// grows after a day in a row, or after one missed day for a Streak Freeze,
+  /// and starts over otherwise.
+  UserSession withActivity({DateTime? now}) {
+    final today = _dayKey(now ?? DateTime.now());
+    final lastDay = lastActivityDate;
+    // A clock that was set back must not move the streak either.
+    if (lastDay != null && lastDay.compareTo(today) >= 0) return this;
+
+    final gap = lastDay == null ? null : _daysBetween(lastDay, today);
+    final usesFreeze = gap == 2 && streakFreezes > 0;
+    final nextStreak = gap == 1 || usesFreeze ? streak + 1 : 1;
     return copyWith(
       streak: nextStreak,
-      bestStreak: nextStreak > bestStreak ? nextStreak : bestStreak,
+      bestStreak: math.max(nextStreak, bestStreak),
       lastActivityDate: today,
+      streakFreezes: usesFreeze ? streakFreezes - 1 : streakFreezes,
     );
   }
 
-  UserSession withModuleCompleted(String moduleId, int score) {
-    final best = moduleScores[moduleId];
+  /// Records a solved [module]. XP only grows by the improvement over the best
+  /// earlier score, so replaying a level cannot be farmed.
+  UserSession withCompletion(
+    CurriculumModule module, {
+    required int score,
+    required int linesUsed,
+    required int executionMs,
+    ModuleActivity? activity,
+    DateTime? now,
+  }) {
+    final id = module.id;
+    final solvedAt = now ?? DateTime.now();
+    final oldScore = moduleScores[id] ?? 0;
+    final bestScore = math.max(score, oldScore);
+    final earlier = modulePerformance[id];
+    final isBestRun =
+        earlier == null ||
+        score > earlier.score ||
+        (score == earlier.score && executionMs < earlier.executionMs);
+
     return copyWith(
-      xp: xp + score,
+      xp: xp + bestScore - oldScore,
       completedModuleIds: [
         ...completedModuleIds,
-        if (!completedModuleIds.contains(moduleId)) moduleId,
+        if (!completedModuleIds.contains(id)) id,
       ],
-      moduleScores: {
-        ...moduleScores,
-        moduleId: (best == null || score > best) ? score : best,
+      moduleScores: {...moduleScores, id: bestScore},
+      modulePerformance: {
+        ...modulePerformance,
+        id: isBestRun
+            ? ModulePerformance(
+                score: bestScore,
+                linesUsed: linesUsed,
+                executionMs: executionMs,
+                accuracy: (score / module.xpReward).clamp(0.0, 1.0),
+                attempts: (earlier?.attempts ?? 0) + 1,
+                firstCompletedAt: earlier?.firstCompletedAt ?? solvedAt,
+                lastCompletedAt: solvedAt,
+              )
+            : earlier.copyWith(
+                score: bestScore,
+                attempts: earlier.attempts + 1,
+                lastCompletedAt: solvedAt,
+              ),
+      },
+      moduleActivity: activity == null
+          ? null
+          : {...moduleActivity, id: activity},
+    );
+  }
+
+  /// Modules with a better score here than in [other]. That happens when a
+  /// level is finished while Firestore cannot be reached.
+  List<CurriculumModule> completionsMissingFrom(UserSession other) => [
+    for (final MapEntry(key: id, value: score) in moduleScores.entries)
+      if (score > (other.moduleScores[id] ?? 0)) ?Curriculum.tryById(id),
+  ];
+
+  /// Adds what [local] has and this session does not, so that progress made
+  /// without a connection stays visible until it is saved.
+  UserSession withUnsyncedProgress(UserSession local) {
+    var merged = copyWith(
+      cyberRoomProgress: {
+        ...cyberRoomProgress,
+        for (final entry in local.cyberRoomProgress.entries)
+          if (entry.value.isAheadOf(cyberRoomProgress[entry.key]))
+            entry.key: entry.value,
+      },
+      badges: {...badges, ...local.badges}.toList(),
+      moduleActivity: {
+        ...moduleActivity,
+        for (final entry in local.moduleActivity.entries)
+          if (entry.value.isAheadOf(moduleActivity[entry.key]))
+            entry.key: entry.value,
       },
     );
+    for (final module in local.completionsMissingFrom(this)) {
+      final run = local.modulePerformance[module.id];
+      merged = merged.withCompletion(
+        module,
+        score: local.moduleScores[module.id] ?? 0,
+        linesUsed: run?.linesUsed ?? 0,
+        executionMs: run?.executionMs ?? 0,
+        now: run?.lastCompletedAt,
+      );
+    }
+    return merged;
   }
 
   Map<String, dynamic> toJson() {
@@ -184,6 +282,9 @@ class UserSession {
       'lastActivityDate': lastActivityDate,
       'moduleScores': moduleScores,
       'modulePerformance': modulePerformance.map(
+        (key, value) => MapEntry(key, value.toMap()),
+      ),
+      'moduleActivity': moduleActivity.map(
         (key, value) => MapEntry(key, value.toMap()),
       ),
       'streakFreezes': streakFreezes,
@@ -201,7 +302,7 @@ class UserSession {
 
   factory UserSession.fromJson(Map<String, dynamic> json) {
     return UserSession(
-      email: json['email'] as String,
+      email: json['email'] as String? ?? '',
       name: json['name'] as String?,
       photoUrl: json['photoUrl'] as String?,
       xp: _intValue(json['xp']),
@@ -211,7 +312,10 @@ class UserSession {
               .toList() ??
           const [],
       streak: _intValue(json['streak'], fallback: 1),
-      bestStreak: _intValue(json['bestStreak'], fallback: 1),
+      bestStreak: _intValue(
+        json['bestStreak'],
+        fallback: _intValue(json['streak'], fallback: 1),
+      ),
       lastActivityDate: json['lastActivityDate'] as String?,
       moduleScores:
           (json['moduleScores'] as Map<String, dynamic>?)?.map(
@@ -223,7 +327,8 @@ class UserSession {
             (key, value) => MapEntry(key, ModulePerformance.fromMap(value)),
           ) ??
           const {},
-      streakFreezes: json['streakFreezes'] as int? ?? 0,
+      moduleActivity: ModuleActivity.mapFrom(json['moduleActivity']),
+      streakFreezes: _intValue(json['streakFreezes']),
       cyberRoomProgress:
           (json['cyberRoomProgress'] as Map<String, dynamic>?)?.map(
             (key, value) => MapEntry(
@@ -252,9 +357,10 @@ class UserSession {
       '${date.month.toString().padLeft(2, '0')}-'
       '${date.day.toString().padLeft(2, '0')}';
 
-  static DateTime? _parseDay(String? value) =>
-      value == null ? null : DateTime.tryParse(value);
-
-  static bool _sameDay(DateTime a, DateTime b) =>
-      a.year == b.year && a.month == b.month && a.day == b.day;
+  /// Counts calendar days in UTC, where every day has 24 hours.
+  static int? _daysBetween(String from, String to) {
+    final start = DateTime.tryParse('${from}T00:00:00Z');
+    final end = DateTime.tryParse('${to}T00:00:00Z');
+    return start == null || end == null ? null : end.difference(start).inDays;
+  }
 }

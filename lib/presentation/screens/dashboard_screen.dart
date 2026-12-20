@@ -1,7 +1,10 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import '../../core/curriculum/curriculum.dart';
 import '../../core/curriculum/curriculum_module.dart';
 import '../../core/curriculum/language_track.dart';
+import '../../core/session/leaderboard_entry.dart';
 import '../../core/session/user_session.dart';
 import '../../data/repositories/user_repository.dart';
 import '../theme/landing_tokens.dart';
@@ -10,7 +13,6 @@ import '../widgets/landing/landing_surface.dart';
 import '../widgets/leaderboard_panel.dart';
 import '../widgets/module_card.dart';
 import '../widgets/profile_card.dart';
-import '../widgets/sql_case_files.dart';
 
 /// Curriculum archive in the terminal noir style: profile + rankings in the
 /// sidebar, every learning track's modules in a staggered-entrance grid.
@@ -41,6 +43,12 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _entrance;
+  late final Stream<List<LeaderboardEntry>>? _leaderboard = widget.uid == null
+      ? null
+      : widget.repository.streamGlobalLeaderboard(
+          currentUid: widget.uid!,
+          currentUser: widget.user,
+        );
 
   @override
   void initState() {
@@ -79,8 +87,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                 children: [
                   if (widget.onBack != null) ...[
                     NoirHeader(
-                      title: 'Curriculum Archive',
-                      eyebrow: 'All learning tracks',
+                      title: 'Leaderboard',
+                      eyebrow: 'Rankings and all learning tracks',
                       skin: skin,
                       onBack: widget.onBack!,
                     ),
@@ -103,15 +111,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                   onLogout: widget.onLogout,
                                 ),
                                 const SizedBox(height: 16),
-                                LeaderboardPanel(
-                                  entriesStream: widget.uid == null
-                                      ? null
-                                      : widget.repository.streamGlobalLeaderboard(
-                                          currentUid: widget.uid!,
-                                          currentUser: widget.user,
-                                        ),
-                                  currentUserName: widget.user.displayName,
-                                ),
+                                LeaderboardPanel(entriesStream: _leaderboard),
                               ],
                             ),
                           ),
@@ -164,7 +164,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                           return Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              sidebar,
+                              SingleChildScrollView(child: sidebar),
                               const SizedBox(width: 16),
                               Expanded(
                                 child: SingleChildScrollView(child: content),
@@ -272,14 +272,8 @@ class _TrackModuleSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (track == LanguageTrack.sql) {
-      return SqlCaseFiles(
-        modules: Curriculum.modulesForTrack(track),
-        user: user,
-        onLaunchModule: onLaunchModule,
-      );
-    }
     final modules = Curriculum.modulesForTrack(track);
+    final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -297,7 +291,7 @@ class _TrackModuleSection extends StatelessWidget {
           itemCount: modules.length,
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: isWide ? 2 : 1,
-            mainAxisExtent: 240,
+            mainAxisExtent: 240 * max(1, textScale),
             crossAxisSpacing: 16,
             mainAxisSpacing: 16,
           ),

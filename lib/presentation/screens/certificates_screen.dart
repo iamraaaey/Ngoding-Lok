@@ -92,7 +92,7 @@ class _CertificatesScreenState extends State<CertificatesScreen> {
       if (mounted) {
         setState(
           () => _error =
-              'Failed to load certificates: ${error.toString().split('\n').first}',
+              'Could not load your certificates. Check your connection, then open this page again.',
         );
       }
       debugPrint('Certificate list sync failed: $error');
@@ -164,11 +164,10 @@ class _CertificatesScreenState extends State<CertificatesScreen> {
       if (mounted) setState(() => _error = error.message);
     } catch (error) {
       debugPrint('Certificate issuance error: $error');
-      final errorMsg = error.toString();
-      final shortError = errorMsg.split('\n').first;
       if (mounted) {
         setState(
-          () => _error = 'Certificate sync failed. Try again.\n$shortError',
+          () => _error =
+              'Could not issue the certificate. Check your connection and try again.',
         );
       }
     } finally {

@@ -20,22 +20,16 @@ void main() {
         'friendIds': <String>[],
         'referralRewardClaimed': false,
       },
-      referrer: const {
-        'xp': 60,
-        'friendIds': [inviteeUid],
-      },
     );
 
     expect(plan, isNotNull);
     expect(plan!.inviteeFriendIds, [referrerUid]);
-    expect(plan.referrerFriendIds, [inviteeUid]);
     expect(plan.restoresReferralMetadata, isTrue);
     expect(plan.awardsInvitee, isTrue);
     expect(plan.repairedInviteeXp, 50);
-    expect(plan.needsReferrerUpdate, isFalse);
   });
 
-  test('is idempotent after the reciprocal referral data is restored', () {
+  test('is idempotent after the referral data is restored', () {
     final plan = ReferralReconciliationPlan.fromDocuments(
       inviteeUid: inviteeUid,
       redemption: redemption(),
@@ -44,10 +38,6 @@ void main() {
         'friendIds': [referrerUid],
         'referredBy': referrerUid,
         'referralRewardClaimed': true,
-      },
-      referrer: const {
-        'xp': 60,
-        'friendIds': [inviteeUid],
       },
     );
 
@@ -63,7 +53,6 @@ void main() {
       }),
       isFalse,
     );
-    expect(plan.needsReferrerUpdate, isFalse);
     expect(plan.repairedInviteeXp, 50);
   });
 
@@ -77,13 +66,10 @@ void main() {
         'referredBy': referrerUid,
         'referralRewardClaimed': true,
       },
-      referrer: const {'xp': 60, 'friendIds': <String>[]},
     );
 
     expect(plan, isNotNull);
     expect(plan!.inviteeFriendIds, ['existing-friend', referrerUid]);
-    expect(plan.referrerFriendIds, [inviteeUid]);
-    expect(plan.needsReferrerUpdate, isTrue);
     expect(plan.repairedInviteeXp, 200);
   });
 
@@ -96,7 +82,6 @@ void main() {
         'rewardXp': 50,
       },
       invitee: const {},
-      referrer: const {},
     );
 
     expect(plan, isNull);

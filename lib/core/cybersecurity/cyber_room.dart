@@ -121,6 +121,10 @@ class CyberRoomProgress {
     this.actionHintsUsed = 0,
   });
 
+  /// Whether this is a later state of the room than [other].
+  bool isAheadOf(CyberRoomProgress? other) =>
+      other == null || elapsedSeconds > other.elapsedSeconds;
+
   Map<String, dynamic> toJson() => {
     'completedTasks': completedTasks,
     'hintOneTasks': hintOneTasks,

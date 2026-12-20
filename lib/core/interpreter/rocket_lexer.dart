@@ -28,7 +28,7 @@ class RocketLexer {
         tokens.add(RocketToken(RocketTokenType.empty, trimmed, lineNumber));
         continue;
       }
-      if (trimmed.startsWith('//')) {
+      if (trimmed.startsWith('//') || trimmed.startsWith('#')) {
         tokens.add(RocketToken(RocketTokenType.comment, trimmed, lineNumber));
         continue;
       }
