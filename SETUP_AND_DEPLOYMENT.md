@@ -1,247 +1,213 @@
-# Setup & Deployment Guide
+# Setup and deployment
 
-Quick reference for setting up and deploying Ngoding Lok.
+- [Run the app](#run-the-app)
+- [Firebase project](#firebase-project)
+- [Rewarded ads](#rewarded-ads)
+- [Deploy](#deploy)
+- [Automatic deployment](#automatic-deployment)
+- [Android release](#android-release)
+- [Before a demo](#before-a-demo)
+- [Configuration files](#configuration-files)
+
+The live site is https://ngoding-lok.web.app and its privacy policy is at
+https://ngoding-lok.web.app/privacy.
 
 ---
 
-## Quick Start
+## Run the app
 
-### Prerequisites
-- [Flutter SDK](https://docs.flutter.dev/get-started/install) compatible with Dart `^3.10.4`
-- A supported target: Chrome for web, Windows desktop, or an Android device/emulator
-
-### Run the Client
+You need the [Flutter SDK](https://docs.flutter.dev/get-started/install). CI uses
+version 3.47.7.
 
 ```bash
 flutter pub get
-flutter run -d chrome
+flutter run -d chrome --web-port=5000
 ```
 
-Other available examples:
+Google sign-in accepts `http://localhost:5000` only, so keep that port on the web.
+For the other targets use `-d windows` or `-d android`.
 
-```bash
-flutter run -d windows
-flutter run -d android
-```
+This command uses the live Firebase project. To work without touching it, run the
+[emulators](functions/README.md#run-it-on-your-computer).
 
-The client can be explored immediately. When OAuth or AI hints are not configured, the applicable UI follows its local/static fallback instead of preventing play. Rewarded hints require configured live ad inventory; the app does not substitute a fake ad preview.
+### Checks
 
-### Run Quality Checks
+| What | Where | Command |
+| --- | --- | --- |
+| App | Root folder | `flutter analyze`, then `flutter test` |
+| Cloud Function | `functions/` | `npm test` |
+| Security rules | Root folder | `npm install` once, then `npm test` |
 
-```bash
-flutter analyze
-flutter test
-flutter build web --release
-```
+The rules tests need Node.js 24.12 or newer, Java 21 or newer and the Firebase
+CLI. The first run downloads the Firestore emulator.
 
-The CI workflow runs these same Flutter checks for pushes and pull requests, then uploads `build/web` as an artifact. It does **not** deploy web hosting or the Cloud Function.
+### Build options
+
+Pass these with `--dart-define=NAME=value`.
+
+| Name | Effect |
+| --- | --- |
+| `USE_FIREBASE_EMULATORS=true` | Uses Auth, Firestore and Functions on this computer. Web only |
+| `HINT_ENDPOINT_URL=https://...` | Calls the hint function of another project |
+| `DEBUG_HINT_FLOW=true` | Unlocks hints without an ad |
+| `ADMOB_LIVE_ADS=true` | Uses real AdMob units instead of Google's test units |
+| `ADMOB_ANDROID_REWARDED_AD_UNIT_ID=...` | The real Android unit |
 
 ---
 
-## Web Deployment
+## Firebase project
 
-### Production Web Build
+The repository is linked to the project `ngoding-lok` in `.firebaserc`, and
+`lib/firebase_options.dart` contains its public client settings. A fork needs a
+project of its own: run `firebase use --add` and `flutterfire configure`.
 
-```bash
-flutter build web --release --no-wasm-dry-run --no-pub
-```
+### Authentication
 
-### Redeploy Command (The Two Commands You Need)
+1. In **Authentication → Sign-in method**, enable Google, GitHub, Email/Password
+   and Phone.
+2. Add your domains to the authorized domains, and to the allowed origins of each
+   provider. For local web work that is `http://localhost:5000`.
+3. In **Authentication → Templates**, adjust the sender name and the texts for
+   email verification, password reset, email change and multi-factor enrolment.
+   Firebase sends these emails. A sender address of your own needs custom SMTP and
+   DNS records, which are set up in the console and not in the app.
+4. For SMS codes as a second factor, upgrade to **Identity Platform** and enable
+   SMS multi-factor authentication. Android also needs the SHA-256 fingerprint of
+   the signing key. Enrolling requires a verified email address.
+5. Use Firebase's test phone numbers while developing. They send no SMS.
+
+### Hints
+
+The Cloud Function needs the Blaze plan and a Gemini key. See
+[functions/README.md](functions/README.md). Without it, learners get the hints that
+ship with the lessons.
+
+---
+
+## Rewarded ads
+
+A learner watches a short ad to unlock a hint. If no ad can be shown, the hint is
+free, so ads can never block a lesson.
+
+### Web: AdSense H5 Games Ads
+
+`web/index.html` holds the publisher ID and the script tag. The attribute
+`data-adbreak-test="on"` on that tag asks for **test ads, which earn nothing**. It is
+set on purpose while the project is being demonstrated:
+
+- With it, a demo shows a test ad, or none, and the hint opens either way.
+- To earn from ads, remove the attribute, build and deploy. Live ads also need
+  AdSense to approve the domain for H5 Games Ads.
+
+### Android: AdMob
+
+Development builds use Google's test units. For real ads, replace the application ID
+in `android/app/src/main/AndroidManifest.xml` and build with your own unit:
 
 ```powershell
+flutter build apk --release `
+  --dart-define=ADMOB_LIVE_ADS=true `
+  --dart-define=ADMOB_ANDROID_REWARDED_AD_UNIT_ID=ca-app-pub-YOUR_ID/YOUR_UNIT
+```
+
+---
+
+## Deploy
+
+Log in once with `firebase login`. Always build the web app first, because hosting
+publishes whatever is in `build/web`.
+
+```bash
 flutter build web --release
-firebase deploy --only hosting
+firebase deploy --only hosting,firestore:rules
 ```
 
-That's the whole loop: build the release bundle into `build/web`, then push it to Firebase Hosting. The site is live within seconds of "Deploy complete!".
+Publish the app and the security rules together. They check each other: an older app
+writes data that newer rules refuse.
 
-**Live site:** https://ngoding-lok.web.app
-
-### One-Time Setup (Already Done)
-
-- `firebase.json` → `hosting` block serves `build/web` with SPA rewrites, plus a `/privacy` → `/privacy.html` rewrite.
-- `.firebaserc` → links this repo to the `ngoding-lok` Firebase project.
-- Logged in via `firebase login` as the Google account that owns the project.
-
-If a new machine isn't logged in: `firebase login`.
-
----
-
-## Firebase Authentication Setup
-
-Firebase is initialized by the app using committed generated options. For a fork or a different Firebase project, generate/configure your own options before sharing a build.
-
-### Configuration Steps
-
-1. In Firebase Authentication, enable and configure the **Google** and **GitHub** providers you intend to use.
-
-2. Add your local and deployed domains to the providers' allowed origins/redirect configuration.
-
-3. For the committed Google web client configuration, add `http://localhost:5000` as an authorized JavaScript origin and use a fixed port:
-
-   ```bash
-   flutter run -d chrome --web-port=5000
-   ```
-
-4. In **Firebase Console → Authentication → Sign-in method**, enable **Email/Password** and **Phone** and save them.
-
-5. In **Authentication → Templates → Password reset**, customize the sender name and reset email if needed. Also customize **Email address verification**, **Email address change**, and **Multi-factor enrolment notification** when MFA is enabled. Keep `ngoding-lok.web.app` and your local development domain in the project's authorized domains.
-
-6. Create a test email/password user in **Authentication → Users**.
-
-7. Add Firebase test phone numbers under the Phone provider settings for SMS testing.
-
-8. For SMS MFA, upgrade the project to **Identity Platform**, enable SMS MFA under **Authentication → Sign-in method → Advanced**, and configure Android SHA-256, iOS APNs, and an authorized web domain.
-
-9. SMTP is not configured by Flutter code. Configure the sender/domain and custom SMTP settings in Firebase Authentication/Identity Platform, then publish the required DNS records. The app only calls Firebase Auth.
-
-### Email Template Customization
-
-Access email templates in **Firebase Console → Authentication → Templates**.
-
-Available templates:
-- **Email Address Verification** - Sent when users sign up or request re-verification
-- **Password Reset** - Sent when users click "Forgot Password"
-- **Email Address Change** - Sent when users request to change email
-- **Multi-Factor Authentication Enrollment** - Notification when user enables SMS MFA
-
-Example template structure:
-```
-Subject: Verify your email for %APP_NAME%
-
-Message:
-Hello %DISPLAY_NAME%,
-
-Follow this link to verify your email address.
-[Link: %LINK%]
-
-Thank you,
-Ngoding Lok Team
-```
-
----
-
-## Rewarded Ads Configuration
-
-Rewarded hints are configured for real ad providers only:
-
-### Web — Google AdSense (H5 Games / Ad Placement API)
-
-- Publisher ID lives in `web/index.html`:
-  ```html
-  window.__NGECODE_ADSENSE_PUBLISHER_ID__ = 'ca-pub-2836563830601298';
-  ```
-- The exact AdSense verification snippet is a static `<script>` in `<head>`.
-- To preview test rewarded ads **after** H5 Games approval, set
-  `window.__NGECODE_ADSENSE_TEST_MODE__ = true;`, rebuild, and redeploy.
-- A public, approved AdSense H5 Games domain and account approval are required before `adBreak()` can return a live rewarded placement.
-
-### Android/iOS — Google AdMob (Rewarded Video)
-
-- Registered package: `com.ngecodejuh.ngecode_juh`
-- App ID placeholder in `android/app/src/main/AndroidManifest.xml` (`com.google.android.gms.ads.APPLICATION_ID`) — replace the test ID with the real AdMob App ID before release.
-- Development builds use Google's official rewarded test units automatically.
-- Production build with your real rewarded unit:
-
-  ```powershell
-  flutter build apk --release `
-    --dart-define=ADMOB_LIVE_ADS=true `
-    --dart-define=ADMOB_ANDROID_REWARDED_AD_UNIT_ID=ca-app-pub-YOUR_ID/YOUR_REWARDED_UNIT
-  ```
-
-AdMob rewarded videos are native full-screen SDK overlays, while AdSense controls web playback. No fake `SPONSOR MESSAGE` or local-preview card is used.
-
----
-
-## Socratic Hint Backend
-
-Deploy this function to enable live Gemini-powered hints after the rewarded-ad gate. It requires Node.js 20, the Firebase CLI, a Firebase project, and a Gemini API key.
-
-### Deployment Steps
+The function is separate:
 
 ```bash
 cd functions
-npm install
-
-firebase login
-firebase use --add
-firebase functions:secrets:set GEMINI_API_KEY
 npm run deploy
 ```
 
-For local web debugging when AdSense has no rewarded fill, run the client with:
+### The first deployment after December 2026
+
+The data layout changed, so the order matters:
+
+1. Run all three test suites.
+2. Deploy the function.
+3. Build the web app, and deploy hosting and rules together.
+4. Run the [data migration](functions/README.md#cleaning-up-data-from-older-versions).
+   Until then, learners who have not been back yet are missing from the leaderboard
+   and from their friends' lists.
+5. Publish a new APK. Older ones can no longer save progress to the account.
+
+To undo a hosting release, use **Hosting → Release history → Roll back** in the
+Firebase console. Rules have a history there too. Roll both back together.
+
+---
+
+## Automatic deployment
+
+`.github/workflows/web-deploy.yml` runs the checks for every pull request and every
+push to `main`. It can also publish the site and the rules after a push to `main`,
+once all checks have passed. That part is off until you switch it on:
+
+1. In the Google Cloud console, open **IAM & Admin → Service Accounts** for the
+   project and create an account with these roles:
+   - Firebase Hosting Admin
+   - Firebase Rules Admin
+   - API Keys Viewer
+   - Service Usage Consumer
+2. Create a JSON key for it. This file is a password. Do not put it into the
+   repository or into a chat.
+3. In the GitHub repository, open **Settings → Secrets and variables → Actions**.
+   Save the content of the file as the **secret** `FIREBASE_SERVICE_ACCOUNT`, then
+   delete the file.
+4. On the same page, add the **variable** `DEPLOY_ENABLED` with the value `true`.
+
+To stop automatic deployments, change the variable. The Cloud Function is never
+deployed this way, because that needs much wider access to the project.
+
+---
+
+## Android release
+
+The APK is not part of the repository. Build it and attach it to a GitHub release:
 
 ```bash
-flutter run -d chrome --dart-define=DEBUG_HINT_FLOW=true
+flutter build apk --release
 ```
 
-After deployment, the app uses the `ngoding-lok` function URL from `lib/core/config/backend_config.dart`.
+The file is `build/app/outputs/flutter-apk/app-release.apk`. The README links to the
+[releases page](https://github.com/iamraaaey/Ngoding-Lok/releases).
 
-For another Firebase project, pass `--dart-define=HINT_ENDPOINT_URL=https://.../generateSocraticHint` at build time.
-
-See `functions/README.md` for the local emulator command and request/response contract.
-
-### Security Notes
-
-The function verifies the signed-in Firebase user's ID token before calling `gemini-2.5-flash` via `@google/genai`. Add production rate limiting and monitoring appropriate for your deployment before opening the feature to a large audience.
+Raise `version` in `pubspec.yaml` before each release. The build is signed with
+Android's debug key at the moment, see `android/app/build.gradle.kts`. That is fine
+for handing out a demo, but the Play Store needs a key of your own.
 
 ---
 
-## Responsive Design Breakpoints
+## Before a demo
 
-Reference for mobile, tablet, and desktop layouts.
-
-```dart
-// Extra Small: Small phones (width < 360px)
-isExtraSmall = constraints.maxWidth < 360;
-
-// Small: Large phones (360px ≤ width < 560px)
-isSmall = constraints.maxWidth < 560;
-
-// Medium: Tablets (560px ≤ width < 900px)
-isMedium = constraints.maxWidth < 900;
-
-// Large: Desktops (width ≥ 900px)
-isLarge = constraints.maxWidth >= 900;
-```
-
-### Device Mapping
-
-| Category | Devices | Width | Breakpoint |
-|----------|---------|-------|-----------|
-| **Extra Small** | iPhone SE, older phones | 320-375px | < 360px |
-| **Small** | iPhone 13/14/15 | 390-430px | 360-560px |
-| **Small Plus** | iPhone 13/14 Pro Max | 430-450px | 360-560px |
-| **Medium** | iPad (10.9"), small tablets | 560-768px | 560-900px |
-| **Medium Plus** | iPad Pro (11"), large tablets | 768-900px | 560-900px |
-| **Large** | Desktop, large monitors | 900-1920px+ | ≥ 900px |
+- [ ] The last CI run on `main` is green.
+- [ ] Billing is active, and calling the function without a token returns `401`
+      ([how to check](functions/README.md#api)).
+- [ ] Sign in on the live site, solve a mission and ask for a hint.
+- [ ] Open a certificate link in a private window.
+- [ ] Have an account ready that already has some progress for the report.
 
 ---
 
-## Deployment Checklist
+## Configuration files
 
-- [ ] Firestore collections created (`users`, `codeGolfEntries`)
-- [ ] Firestore rules deployed (allow authenticated read/write)
-- [ ] Firebase auth enabled (Google OAuth + Email)
-- [ ] Environment variables set (Firebase config)
-- [ ] Test database synced with production
-- [ ] Backups configured for user data
-- [ ] Monitoring alerts set for high read/write costs
-- [ ] Beta testers have access to test all features
-- [ ] `build/` and `.firebase/` are gitignored
-- [ ] AdSense/AdMob configuration verified for production
-
----
-
-## Key Configuration Files
-
-**firebase.json** - Hosting configuration with SPA rewrites
-**firebaserc** - Firebase project link
-**web/index.html** - AdSense publisher ID and verification
-**lib/core/config/backend_config.dart** - Socratic hint endpoint
-**android/app/src/main/AndroidManifest.xml** - AdMob app ID
-**pubspec.yaml** - Flutter dependencies and asset registration
-
----
-
-**Live site:** https://ngoding-lok.web.app | **Privacy policy:** https://ngoding-lok.web.app/privacy
+| File | Content |
+| --- | --- |
+| `firebase.json` | Hosting, rules, function and emulator ports |
+| `.firebaserc` | The linked Firebase project |
+| `firestore.rules` | Who may read and write what |
+| `lib/core/config/backend_config.dart` | Address of the hint function, emulator switch |
+| `web/index.html` | AdSense publisher ID and test mode |
+| `android/app/src/main/AndroidManifest.xml` | AdMob application ID |

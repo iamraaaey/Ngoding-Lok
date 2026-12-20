@@ -3,7 +3,7 @@
 **Project:** Ngoding Lok (package / Android ID: `NgeCode-Juh` / `com.ngecodejuh.ngecode_juh`)  
 **Author:** Raynold Anak Kabai (Bachelor of Software Engineering (Hons), UNIMAS)  
 **Baseline Tag:** `v1.0-fyp-baseline` (`main` at commit `354063b`)  
-**Last Updated:** 2026-12-09
+**Last Updated:** 2026-12-20
 
 ---
 
@@ -11,7 +11,7 @@
 
 This log provides an auditable record for Final Year Project (FYP) evaluation covering two distinct uses of Artificial Intelligence in Ngoding Lok:
 
-1. **Product-Level AI Integration (Runtime Feature):** How the deployed application uses an LLM (**Google Gemini 2.5 Flash**) via a Firebase Cloud Function to generate Socratic coding hints.
+1. **Product-Level AI Integration (Runtime Feature):** How the application uses an LLM (**Google Gemini**) via a Firebase Cloud Function to generate Socratic coding hints.
 2. **Engineering-Level AI Assistance (Development Workflow):** How AI coding assistants were used iteratively for planning, implementation, debugging, refactoring, testing, and repository organization—all grounded in verified Git history and session records.
 
 ---
@@ -20,20 +20,25 @@ This log provides an auditable record for Final Year Project (FYP) evaluation co
 
 ### 2.1 Current Implementation Summary
 
+This is the state on `feat/fyp-hardening`. The live site has it after the next deployment.
+
 | Component | Verified Implementation | Source File |
 | --- | --- | --- |
-| **LLM Model** | `gemini-2.5-flash` via `@google/genai` (`^2.12.0`) | [functions/src/index.ts](../functions/src/index.ts) |
+| **LLM Model** | `gemini-3.5-flash-lite` via `@google/genai` (`^2.12.0`), changeable with `HINT_MODEL`. Before December 2026: `gemini-2.5-flash`, which Google has since retired | [functions/src/index.ts](../functions/src/index.ts) |
 | **Secret Management** | Firebase Secret (`GEMINI_API_KEY`) via `defineSecret` | [functions/src/index.ts](../functions/src/index.ts) |
 | **Endpoint & Region** | HTTPS Cloud Function v2 `generateSocraticHint` (`us-central1`) | [lib/core/config/backend_config.dart](../lib/core/config/backend_config.dart) |
-| **Access Control** | Firebase ID token verification (`Authorization: Bearer <token>`) + input length limits | [functions/src/index.ts](../functions/src/index.ts) |
-| **Structured Output** | JSON schema enforcing `{ hintTitle, hintMessage }` (`temperature: 0.7`) | [functions/src/index.ts](../functions/src/index.ts) |
+| **Access Control** | Firebase ID token, browser access from the hosted app only, 20 hints per learner per hour, input length limits | [functions/src/index.ts](../functions/src/index.ts), [quota.ts](../functions/src/quota.ts) |
+| **Scaffolding** | Three hint levels. Each request carries the failed runs and the earlier hints, and the next hint is more focused | [functions/src/hints.ts](../functions/src/hints.ts) |
+| **Objective** | Looked up on the server by mission ID, so a request cannot replace it | [functions/src/hint_catalog.json](../functions/src/hint_catalog.json) |
+| **Structured Output** | JSON schema enforcing `{ hintTitle, hintMessage }` | [functions/src/index.ts](../functions/src/index.ts) |
 | **Client Fallback** | `HintService` degrades gracefully to each module's authored static hint on error/timeout | [lib/core/session/hint_service.dart](../lib/core/session/hint_service.dart) |
-| **Covered Module Types** | `logic_grid`, `sql_terminal`, `rocket_flight`, `cybersecurity_room`, `arduino_simulator` | [functions/src/index.ts](../functions/src/index.ts) |
+| **Covered Module Types** | All five, with separate language notes for the Java grid missions | [functions/src/hints.ts](../functions/src/hints.ts) |
 
 ### 2.2 Pedagogical & Safety Guardrails
 
 - **Non-revealing Socratic Prompt:** `SYSTEM_PROMPT` instructs the model to identify the single main flaw in the learner's work and respond with 1–2 sentences as a guiding question or observation—never revealing corrected code or restating the objective verbatim.
-- **Cybersecurity Guardrail:** `MODULE_DSL_NOTES['cybersecurity_room']` explicitly restricts guidance to defensive, simulation-specific hints and prohibits real-world exploitation steps, malicious payloads, or credential-harvesting instructions.
+- **Leak Check:** An answer with runnable code that the learner did not write is discarded, and Gemini is asked once more. The prompt marks the learner's work as data and tells the model to ignore instructions inside it.
+- **Cybersecurity Guardrail:** `LANGUAGE_NOTES['cybersecurity_room']` explicitly restricts guidance to defensive, simulation-specific hints and prohibits real-world exploitation steps, malicious payloads, or credential-harvesting instructions.
 - **No-Deadlock Fallback:** If the user is offline, unauthenticated, or the Cloud Function returns a non-2xx response or malformed JSON, the client displays the static hint authored inside [curriculum.dart](../lib/core/curriculum/curriculum.dart).
 
 ---
@@ -71,6 +76,21 @@ The entries below trace key milestones directly observed in the repository's Git
 | --- | --- | --- | --- |
 | 2026-12-09 | Tag `v1.0-fyp-baseline`, branches `feat/*`, `chore/repo-cleanup` | Audited repository structure, uncommitted workspace changes, and stale docs. Preserved local WIP edits (`google_fonts`, `analysis_options.yaml`, `lib/app_theme.dart`) on `feat/enhanced-ui-analytics`, restored `main` cleanly (`app-release.apk`), created domain feature branches from `main`, and generated this AI log + FYP documentation update guide on `chore/repo-cleanup`. | Verified clean `main` working tree, branch topology, `flutter analyze` (`No issues found`), and `flutter test --no-pub` (`79` tests passed). |
 
+### Phase 5 — Security, Analytics & Curriculum (`2026-12-19` – `2026-12-20`)
+
+Done on `feat/fyp-hardening` with **Claude Code (Claude Opus 5.5)**, starting from a written review of the project. The developer gave the review and decides what is merged and deployed.
+
+| Area | Change |
+| --- | --- |
+| Security rules | Rewrote `firestore.rules`: private profiles, checked progress steps, certificates that never change. Added rules tests. |
+| Hint function | Three hint levels, server-side objectives, hourly quota, origin limit, leak check, new model, Node.js 22. Added tests. |
+| Curriculum | Three new Java missions with a small Java interpreter, and two new Arduino labs: 27 missions in total. |
+| Analytics | Runs, hints and active time per mission. Completion, retries, time to solve and a hint comparison in the report and its PDF. |
+| Bugs found on the way | One level reusing the state of the one before, cybersecurity rooms that could not be finished after a restart, SQL tasks that did not fit their story, Streak Freezes without a cost, repeatable referral XP, a leaderboard that could not be opened. |
+| Cleanup | Removed unused screens, scripts and the tracked APK. Moved old notes to `doc/archive`. Rewrote the documents, and extended CI. |
+
+Verification: `flutter analyze` without findings, 151 app tests, 27 Cloud Function tests and a release web build. The app was also walked through in a browser against the local sign-in emulator. The tests of the security rules run in CI, on the Firestore emulator.
+
 ---
 
 ## 4. Branch Topology Created for Safe FYP Maintenance
@@ -84,7 +104,8 @@ To avoid breaking the working application on `main` while editing individual mod
 | `feat/learning-modules` | Python, SQL, Java, Cybersecurity & Arduino/Wokwi missions | Branched from `main` (`354063b`) |
 | `feat/social-certificates` | Code Golf, Friends, Referral reconciliation, PDF Certificates | Branched from `main` (`354063b`) |
 | `feat/enhanced-ui-analytics` | Theme/typography (`google_fonts`), enhanced auth & analytics UI | `354063b` + WIP commit `2015cf9` |
-| `chore/repo-cleanup` | Documentation sync, AI log, root cleanup, draft-screen triage | Active documentation branch |
+| `chore/repo-cleanup` | Documentation sync, AI log, root cleanup, draft-screen triage | Merged into `main` (`e27a620`) |
+| `feat/fyp-hardening` | Phase 5: security rules, hint function, analytics, new missions, cleanup | Branched from `main` (`869a40f`) |
 
 ### Recommended Daily Git Commands
 
@@ -111,4 +132,4 @@ For FYP thesis/viva defense, all AI-assisted contributions were scoped under dev
 
 - **Architectural Ownership:** Domain separation (`core/curriculum`, `core/interpreter`, `core/cybersecurity`, `core/session`, `core/social`, `data`, `presentation`) and the `RootOrchestrator` state machine were defined and maintained across iterations.
 - **Verification Gate:** Every code change is validated against Dart static analysis (`flutter analyze`), unit/widget tests in `test/`, and release web builds (`flutter build web --release`) via [.github/workflows/web-deploy.yml](../.github/workflows/web-deploy.yml).
-- **Documentation Auditability:** Where prior docs lagged behind code changes (e.g., Claude vs. Gemini 2.5 Flash migration, 21 vs. 22 missions, deleted `DEPLOY.md` links), discrepancies are explicitly logged in [FYP_DOCUMENTATION_UPDATE_GUIDE.md](FYP_DOCUMENTATION_UPDATE_GUIDE.md).
+- **Documentation Auditability:** Where prior docs lagged behind code changes (e.g., the AI provider, the number of missions, deleted `DEPLOY.md` links), discrepancies are explicitly logged in [FYP_DOCUMENTATION_UPDATE_GUIDE.md](FYP_DOCUMENTATION_UPDATE_GUIDE.md).

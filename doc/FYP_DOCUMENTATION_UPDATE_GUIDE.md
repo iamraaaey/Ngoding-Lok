@@ -1,77 +1,75 @@
-# FYP Documentation Update Guide & Action Checklist
+# What the thesis and slides must match
 
-**Repository:** Ngoding Lok  
-**Prepared:** 2026-12-09 (on branch `chore/repo-cleanup`, branched from `main` / `v1.0-fyp-baseline`)
+Use this page when you update the report chapters and the viva slides. It lists what
+the code does now, next to what older documents say.
 
----
+First written on 9 December 2026 and updated on 20 December 2026. The
+[proposal](fyp_proposal.md) is left as it was approved. Describe everything beyond it
+as an extension of the original scope.
 
-## 1. Summary of What Was Updated vs. What You Need to Update
+## Facts to check against your chapters
 
-On `chore/repo-cleanup`, the repository's **operational docs** ([README.md](../README.md), [DOCUMENTATION.md](../DOCUMENTATION.md), [SETUP_AND_DEPLOYMENT.md](../SETUP_AND_DEPLOYMENT.md), and [functions/README.md](../functions/README.md)) have been updated to match the actual codebase, and [AI_DEVELOPMENT_LOG.md](AI_DEVELOPMENT_LOG.md) has been added.
-
-However, your **academic FYP documents** (Proposal, Final Report / Thesis Chapters, Viva Slides) and a few **pending code/repo cleanups** still require your decision and update before final submission.
-
----
-
-## 2. Critical Discrepancies Found Between Docs & Actual Code
-
-Use this table when updating your **FYP Report (Chapters 1, 3, 4, and 5)** and viva slides so your claims match the actual source code:
-
-| Topic | Old / Outdated Claim in Docs | Actual Verified Codebase State | Where to Update |
+| Topic | Older claim | Now | Chapter |
 | --- | --- | --- | --- |
-| **LLM Provider** | "Claude Haiku", "Anthropic SDK", `ANTHROPIC_API_KEY`, or "GPT-powered hints" / `LLM_API_KEY` | **Google Gemini 2.5 Flash** (`@google/genai`, `gemini-2.5-flash`, `GEMINI_API_KEY`) migrated in commit `e620ffd` | FYP Report (Methodology, Implementation, Architecture diagrams), viva slides |
-| **Mission & Track Count** | "3 modules" (`fyp_proposal.md`, `architecture_spec.md`) or "21 missions / 4 tracks / 4 engines" (`README.md`) | **22 playable missions** across **5 tracks** (`Python`: 9, `SQL`: 5, `Java`: 2, `Cybersecurity`: 5, `Arduino Lab`: 1) and **5 engine types** (`ModuleType`) | FYP Report (Scope, System Features, Evaluation), [doc/architecture_spec.md](architecture_spec.md) |
-| **Hint Coverage** | "Only 3 core code-game engines" | All **5 module types** supported (`logic_grid`, `sql_terminal`, `rocket_flight`, `cybersecurity_room`, `arduino_simulator`) as of commit `177001c` | FYP Report (Socratic Hint Engine chapter) |
-| **Authentication & Persistence** | "Mock auth / local `SharedPreferences` only / out of scope" (`fyp_proposal.md`, old `README.md` table) | Real **Firebase Auth** (Google, GitHub, Email/Password, verification, SMS MFA) + **Cloud Firestore** (`users`, `referralCodes`, `referralRedemptions`, `certificates`, `codeGolfEntries`) + local cache fallback | FYP Report (Scope evolution / Achieved vs. Proposed, Database Design) |
-| **Rewarded Ads** | "Simulated placeholders" (`fyp_proposal.md`) | Real **AdMob** (mobile) and **AdSense H5 Games** (`web/index.html`) integration; debug/test bypass flags exist for local testing | FYP Report (Integration & Limitations) |
-| **Broken Doc Links** | `README.md` pointed to deleted `DEPLOY.md` | Replaced with `SETUP_AND_DEPLOYMENT.md` & `DEPLOYMENT_CHECKLIST.md` on `chore/repo-cleanup` | Keep repo links pointing to active files |
+| AI provider | Claude Haiku, Anthropic, GPT, `ANTHROPIC_API_KEY` | Google Gemini through `@google/genai`, with the key in Firebase Secret Manager | Methodology, implementation |
+| AI model | Gemini 2.5 Flash | `gemini-3.5-flash-lite`, set in one place. Google [retired 2.5 Flash](https://ai.google.dev/gemini-api/docs/deprecations), and has sent its requests to this model since 1 December 2026 | Implementation |
+| Hints | One hint without context | Up to three hints, each more focused, based on failed runs and earlier hints | Implementation, design |
+| Hint safety | The prompt forbids solutions | The prompt, and a check that discards answers with runnable code. The objective comes from the server. 20 hints per hour | Design, security |
+| Missions | 3 modules, 21 or 22 missions | 27 missions in 5 tracks: Python 9, SQL 5, Java 5, Cybersecurity 5, Arduino 3 | Scope, features |
+| Engines | 3 or 4 | 5 game screens, plus an interpreter for a small Java subset with loops and conditions | Design, implementation |
+| Accounts | Simulated sign-in, out of scope | Firebase Authentication: Google, GitHub, email, SMS as a second factor | Scope, implementation |
+| Data | On the device only | Cloud Firestore with 8 collections, and a cache on the device | Database design |
+| Public data | Any signed-in user could read whole profiles | Only a small public profile. Email and progress are private | Security |
+| Integrity | Owners could write any XP | Rules accept one checked step at a time | Security, limitations |
+| Ads | Simulated | AdMob and AdSense H5 Games, in test mode for demonstrations. Without an ad the hint is free | Integration, limitations |
+| Learning data | None | Completion, retries, time to solve, hint use, per learner | Evaluation |
+| CI/CD | Build only | Tests for the app, the function and the rules. Optional deployment | Methodology |
 
-> [!NOTE]
-> [doc/fyp_proposal.md](fyp_proposal.md) was intentionally **left unchanged** because it represents your original approved FYP proposal. In your Final FYP Report, explain the upgrades (Gemini 2.5 Flash, Firebase/Firestore, Cybersecurity & Arduino tracks) as **scope enhancements beyond the baseline proposal**.
+The new version has to be deployed before the live site matches this table.
 
----
+## Diagrams
 
-## 3. Recommended Updates Before FYP Submission
+[architecture_spec.md](architecture_spec.md) has current diagrams of the system, a
+mission and a hint, and a table of the data model. They are written in Mermaid, which
+GitHub displays. To use one in the thesis, paste it into
+[mermaid.live](https://mermaid.live) and export it as SVG or PNG.
 
-### A. Academic / Report Updates (For Your Thesis & Viva)
-1. **Update Architecture & Sequence Diagrams**
-   - Update [doc/architecture_spec.md](architecture_spec.md) (currently still describes the early 3-module `NgeCode Juh!` prototype with `arena_view.dart`) or draw updated UML / Flowchart diagrams for your thesis showing:
-     - `RootOrchestrator` + `AppRoute` (15 routes)
-     - 5 game engines (`GridGameScreen`, `SqlGameScreen`, `RocketGameScreen`, `CybersecurityRoomScreen`, `ArduinoSimulatorScreen`)
-     - Firebase Auth → Cloud Function (`generateSocraticHint`) → Gemini 2.5 Flash → Static Fallback
-     - `UserRepository` → Cloud Firestore (`users`, `codeGolfEntries`, `certificates`, referrals)
-2. **Include AI Usage Transparency Statement**
-   - Cite [AI_DEVELOPMENT_LOG.md](AI_DEVELOPMENT_LOG.md) in your methodology/appendix to demonstrate structured human-in-the-loop engineering, verification via `flutter analyze` and `flutter test`, and clear separation between AI-assisted coding and the system's own Socratic Hint Engine.
-3. **Update Evaluation & Screenshots**
-   - Capture fresh screenshots from the current build (`ngoding-lok.web.app` or local `flutter run`) covering all 5 tracks, Code Golf, Friends/Referrals, PDF Certificates, and Socratic Hints.
+## Evaluation chapter
 
-### B. Technical / Repository Cleanup Checklist (On Branches)
+The performance report gives four numbers for each learner, and compares missions
+solved with hints to missions solved without. [DOCUMENTATION.md](../DOCUMENTATION.md#performance-report)
+defines them. Three points to settle before you collect data:
 
-1. **Decide on Unwired Draft Screens (on `feat/enhanced-ui-analytics` or `chore/repo-cleanup`)**
-   - Four screens currently exist in `lib/presentation/screens/` with **no references** in `RootOrchestrator` or `test/`:
-     - [enhanced_auth_screen.dart](../lib/presentation/screens/enhanced_auth_screen.dart)
-     - [performance_report_enhanced.dart](../lib/presentation/screens/performance_report_enhanced.dart)
-     - [performance_report_enhanced_v2.dart](../lib/presentation/screens/performance_report_enhanced_v2.dart)
-     - [user_analytics_dashboard.dart](../lib/presentation/screens/user_analytics_dashboard.dart)
-   - **Action:** Either wire the ones you want on `feat/enhanced-ui-analytics` (alongside the `google_fonts` WIP commit already saved there) or archive/delete unused duplicates before final FYP submission so examiners don't ask about dead code.
-2. **Tidy Root Markdown Clutter (on `chore/repo-cleanup`)**
-   - Commit `2ad19b6` added 15+ standalone `.md` guides in the repository root (`AUTH_BEFORE_AFTER.md`, `DEBUG_AND_FIX.md`, `DESIGN_REFERENCE.md`, `IMPROVEMENTS_*.md`, etc.).
-   - **Action:** Move supplementary guides into `doc/guides/` (keep `README.md`, `DOCUMENTATION.md`, and `SETUP_AND_DEPLOYMENT.md` at root) once you finish reviewing them.
-3. **Review AdSense / Debug Modes Before Final Demo**
-   - Check `web/index.html` (`__NGECODE_ADSENSE_TEST_MODE__`) and [root_orchestrator.dart](../lib/presentation/screens/root_orchestrator.dart#L421-L437) so hint behavior during live FYP demo is predictable (e.g., whether ad-fill fallback/debug auto-grant is intentional for demo environments).
-4. **Ignore `.vscode/` Locally or in `.gitignore`**
-   - `.vscode/settings.json` contains a machine-specific Windows CMake path (`C:/Users/RAEY/Desktop/...`). Keep it untracked or uncomment `.vscode/` in [.gitignore](../.gitignore#L27) so it is never accidentally committed.
+- **Hints are not assigned at random.** Learners ask for them on the missions they
+  find hard, so missions with hints will probably show more retries and more time.
+  That does not mean hints slow people down. For a claim about their effect, compare
+  groups: for example, one group with hints and one without on the same missions.
+- **Gamification needs a comparison too.** The app has no version without XP and
+  streaks. A questionnaire or a before-and-after test can cover that part.
+- **Ask for consent.** The privacy policy covers storing these numbers to run the app.
+  A study needs its own consent form, and possibly the approval of your faculty.
 
----
+Clears from before December 2026 have none of these numbers.
 
-## 4. How to Merge These Doc Updates Into `main`
+## Limitations to state openly
 
-Right now, `main` is untouched at `v1.0-fyp-baseline` (`354063b`) and these documentation updates live safely on `chore/repo-cleanup`. Once you have reviewed them:
+Examiners will ask about these, so it is better to name them first.
 
-```bash
-git checkout main
-git merge --no-ff chore/repo-cleanup
-git push origin main
-```
+- Puzzles are checked in the app. A modified client can claim a mission without
+  solving it, up to the normal score of that mission.
+- The learning numbers are reported by the app and cannot be verified.
+- SQL missions look for required clauses. They do not run the query.
+- Arduino missions check answers about the simulation, not the learner's sketch.
+- Hints come from a language model. The check catches runnable code, but not every
+  hint that says too much.
 
-When merging, GitHub Actions ([.github/workflows/web-deploy.yml](../.github/workflows/web-deploy.yml)) will automatically validate `flutter analyze`, `flutter test`, and `flutter build web --release`.
+## Still to do
+
+- [ ] Replace the old claims above in chapters 1, 3, 4 and 5 and in the slides.
+- [ ] Take new screenshots after the deployment: all five tracks, three hints in a row,
+      the performance report, Code Golf, a certificate.
+- [ ] Cite [AI_DEVELOPMENT_LOG.md](AI_DEVELOPMENT_LOG.md) in the methodology or the
+      appendix, following your faculty's rules on AI use.
+- [ ] Fill in the GitHub "About" panel: description, https://ngoding-lok.web.app and
+      the topics `flutter`, `firebase`, `gemini`, `edtech`.
+- [ ] Publish the APK as a GitHub release. The README links there.
